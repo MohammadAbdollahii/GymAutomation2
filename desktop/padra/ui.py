@@ -31,11 +31,12 @@ ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
 STYLE = (ROOT / "theme.qss").read_text(encoding="utf-8")
 ICONS = json.loads((ASSETS / "icons.json").read_text(encoding="utf-8"))
-LIME = "#c6f646"
-INK = "#1b210e"
-TEXT = "#f7f7f9"
-MUTED = "#a1a4ae"
-ERROR = "#ff8c91"
+GOLD = "#D6A629"
+GOLD_BRIGHT = "#F3C94F"
+INK = "#242016"
+TEXT = "#F5F5F5"
+MUTED = "#A5A5AD"
+ERROR = "#E5797E"
 RTL = Qt.LayoutDirection.RightToLeft
 ALIGN = Qt.AlignmentFlag
 
@@ -183,7 +184,7 @@ class Button(QPushButton):
             self.toggled.connect(self._recolor)
 
     def _recolor(self, checked):
-        highlight = INK if self.objectName() == "nav" else LIME
+        highlight = INK if self.objectName() == "nav" else GOLD
         if self.caption:
             self.caption.tint(highlight if checked else self.ink)
         if self.symbol:
@@ -222,7 +223,7 @@ class Artwork(QWidget):
             clip = QPainterPath()
             clip.addRoundedRect(QRectF(0, 0, w, h + 20), 17, 17)
             painter.setClipPath(clip)
-            painter.fillRect(self.rect(), QColor("#101113"))
+            painter.fillRect(self.rect(), QColor("#0B0B0D"))
         else:
             h = min(h, int(w * 1.15))
             painter.translate(0, self.height() - h)
@@ -244,17 +245,17 @@ class Artwork(QWidget):
             if target.left() > 0:
                 edges = QLinearGradient(target.left(), 0, target.right(), 0)
                 for point in (0, 1):
-                    edges.setColorAt(point, QColor("#101113"))
+                    edges.setColorAt(point, QColor("#0B0B0D"))
                 for point in (0.17, 0.83):
-                    edges.setColorAt(point, QColor("#00101113"))
+                    edges.setColorAt(point, QColor("#000B0B0D"))
                 painter.fillRect(self.rect(), edges)
-            fade.setColorAt(0.76, QColor("#001a1b1f"))
-            fade.setColorAt(1, QColor("#1a1b1f"))
+            fade.setColorAt(0.76, QColor("#0017171C"))
+            fade.setColorAt(1, QColor("#17171C"))
         else:
-            fade.setColorAt(0, QColor("#16171a"))
-            fade.setColorAt(0.30, QColor("#0016171a"))
-            fade.setColorAt(0.85, QColor("#0016171a"))
-            fade.setColorAt(1, QColor("#5516171a"))
+            fade.setColorAt(0, QColor("#17171C"))
+            fade.setColorAt(0.30, QColor("#0017171C"))
+            fade.setColorAt(0.85, QColor("#0017171C"))
+            fade.setColorAt(1, QColor("#5517171C"))
         painter.fillRect(0, 0, w, h, fade)
         painter.end()
 
@@ -263,7 +264,7 @@ def heading(glyph, title, description):
     row = box(horizontal=True, gap=16)
     tile = frame("iconTile")
     tile.setFixedSize(48, 48)
-    box(tile).addWidget(Icon(glyph, 25, LIME), 0, ALIGN.AlignCenter)
+    box(tile).addWidget(Icon(glyph, 25, GOLD), 0, ALIGN.AlignCenter)
     row.addWidget(tile)
     words = box(gap=3)
     words.addWidget(Text(title, 21, 760))
@@ -279,7 +280,7 @@ class SecretField(QFrame):
         self.setFixedHeight(52)
         self.invalid = False
         inner = box(self, horizontal=True, margins=(5, 1, 15, 1))
-        self.lock = Icon("LockKeyhole", 19, "#898c97")
+        self.lock = Icon("LockKeyhole", 19, "#8A8A92")
         self.edit = QLineEdit()
         self.edit.setObjectName("secret")
         self.edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -324,7 +325,7 @@ class SecretField(QFrame):
         self.setProperty("state", "error" if invalid else "active" if active else "idle")
         self.style().unpolish(self)
         self.style().polish(self)
-        self.lock.display("LockKeyhole", LIME if active else "#898c97")
+        self.lock.display("LockKeyhole", GOLD if active else "#8A8A92")
         self.update()
 
     def _reveal(self, show):
@@ -335,7 +336,7 @@ class SecretField(QFrame):
 
     def _copy(self):
         QApplication.clipboard().setText(self.edit.text())
-        self.copy.symbol.display("Check", LIME)
+        self.copy.symbol.display("Check", GOLD)
         self.copy_timer.start()
 
     def clear(self):
