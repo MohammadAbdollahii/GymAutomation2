@@ -2,7 +2,7 @@
 
 from demo_data import DEMO_PASSWORD, DemoAccess
 from padra.security import SECTIONS
-from padra.ui import ERROR, LIME, MUTED, Button, SecretField, Text, box, divider, theme
+from padra.ui import ERROR, GOLD, MUTED, Button, SecretField, Text, box, divider, theme
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QLineEdit
 
@@ -147,7 +147,7 @@ def help_dialog(parent):
             wrap=True,
         )
     )
-    dialog.body.addWidget(Text("رمز اولیه هر سه بخش: " + DEMO_PASSWORD, 16, 650, LIME))
+    dialog.body.addWidget(Text("رمز اولیه هر سه بخش: " + DEMO_PASSWORD, 16, 650, GOLD))
     dialog.body.addWidget(
         Text(
             "این برنامه نمونه طراحی است. داده‌ها فقط روی همین رایانه ذخیره می‌شوند. از رمز یا اطلاعات واقعی استفاده نکنید.",

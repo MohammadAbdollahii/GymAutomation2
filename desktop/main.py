@@ -11,7 +11,7 @@ from padra.security import SECTIONS
 from padra.ui import (
     ALIGN,
     ASSETS,
-    LIME,
+    GOLD,
     MUTED,
     RTL,
     Artwork,
@@ -69,8 +69,8 @@ def avatar():
     painter.setClipPath(clip)
     painter.drawPixmap(0, 0, 86, 86, QPixmap(str(ASSETS / "portrait.webp")))
     painter.setClipping(False)
-    painter.setPen(QPen(QColor("#16171a"), 4))
-    painter.setBrush(QColor(LIME))
+    painter.setPen(QPen(QColor("#17171C"), 4))
+    painter.setBrush(QColor(GOLD))
     painter.drawEllipse(2, 64, 19, 19)
     painter.end()
     image.setDevicePixelRatio(2)
@@ -93,7 +93,7 @@ class Sidebar(QFrame):
         logo.addStretch()
         logo.addWidget(Icon("logo", 33, width=62))
         self.wordmark = QLabel(
-            f'<span style="color:#ffffff">PADRA</span> <span style="color:{LIME}">GYM</span>'
+            f'<span style="color:#ffffff">PADRA</span> <span style="color:{GOLD}">GYM</span>'
         )
         logo.addWidget(self.wordmark)
         logo.addStretch()
@@ -102,7 +102,7 @@ class Sidebar(QFrame):
         self.menu = box()
         layout.addLayout(self.menu)
         self.department = Button(
-            SECTIONS["men"], "Dumbbell", "department", weight=650, icon_color=LIME, align_start=True, gap=13
+            SECTIONS["men"], "Dumbbell", "department", weight=650, icon_color=GOLD, align_start=True, gap=13
         )
         self.arrow = Icon("ChevronDown", 18)
         self.department.row.addWidget(self.arrow)
@@ -121,8 +121,8 @@ class Sidebar(QFrame):
                 weight=510,
                 gap=14,
                 icon_size=21,
-                color="#b9bbc4",
-                icon_color="#a6a9b3",
+                color="#A5A5AD",
+                icon_color="#8A8A92",
                 align_start=True,
             )
             link.clicked.connect(lambda _=False, destination=key: self.navigate.emit(destination))
@@ -182,7 +182,7 @@ class PadraWindow(QMainWindow):
     def __init__(self, folder=None):
         super().__init__()
         theme(self)
-        self.setWindowIcon(QIcon(graphic("logo", LIME, 60, 32)))
+        self.setWindowIcon(QIcon(graphic("logo", GOLD, 60, 32)))
         self.setMinimumSize(950, 600)
         self.folder = Path(
             folder or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
@@ -255,7 +255,7 @@ class PadraWindow(QMainWindow):
         row.addWidget(self.title)
         row.addStretch()
         row.addWidget(Icon("CalendarDays", 19))
-        self.date = Text("", 14, 510, "#b6b8c1")
+        self.date = Text("", 14, 510, "#A5A5AD")
         self.show_date()
         self.clock = QTimer(self, interval=60_000)
         self.clock.timeout.connect(self.show_date)
@@ -270,7 +270,7 @@ class PadraWindow(QMainWindow):
         bell.setFixedWidth(42)
         self.dot = QFrame(bell)
         self.dot.setGeometry(24, 7, 10, 10)
-        self.dot.setStyleSheet(f"background:{LIME}; border:2px solid #1a1b1f; border-radius:5px;")
+        self.dot.setStyleSheet(f"background:{GOLD}; border:2px solid #17171C; border-radius:5px;")
         bell.clicked.connect(lambda: self.notifications(bell))
         row.addWidget(bell)
         help_button = Button(
@@ -287,7 +287,7 @@ class PadraWindow(QMainWindow):
         self.tab_row = box(self.tab_bar, horizontal=True)
         self.tabs = {}
         for key, (title, glyph) in TABS.items():
-            tab = Button(title, glyph, "tab", size=16, weight=600, color="#abadb7", height=None)
+            tab = Button(title, glyph, "tab", size=16, weight=600, color="#A5A5AD", height=None)
             tab.setFixedWidth(max(92, tab.sizeHint().width() + 18))
             tab.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
             tab.clicked.connect(lambda _=False, name=key: self.navigate("settings", name))
