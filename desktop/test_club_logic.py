@@ -166,6 +166,29 @@ class ClubLogicTests(unittest.TestCase):
         self.assertIsNotNone(checked_out["visits"][0]["exit"])
         self.assertEqual(checked_out["members"][0]["sessionsLeft"], 4)
 
+    def test_each_entry_consumes_a_session_and_zero_blocks_reentry(self):
+        branch = make_branch()
+        branch["members"][0]["sessionsLeft"] = 2
+        first, result = logic.enter_member(branch, 1, NOW)
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual(first["members"][0]["sessionsLeft"], 1)
+        checked_out, result = logic.enter_member(first, 1, NOW + 1000)
+        self.assertEqual(result["state"], "out")
+        self.assertEqual(checked_out["members"][0]["sessionsLeft"], 1)
+        second, result = logic.enter_member(checked_out, 1, NOW + 2000)
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual(second["members"][0]["sessionsLeft"], 0)
+        checked_out, result = logic.enter_member(second, 1, NOW + 3000)
+        self.assertEqual(result["state"], "out")
+        denied, result = logic.enter_member(checked_out, 1, NOW + 4000)
+        self.assertEqual(result["state"], "denied")
+        self.assertEqual(denied["members"][0]["sessionsLeft"], 0)
+
+    def test_days_left_decreases_with_the_calendar_day(self):
+        member = make_branch()["members"][0]
+        self.assertEqual(logic.days_left(member, NOW), 10)
+        self.assertEqual(logic.days_left(member, NOW + logic.DAY_MS), 9)
+
     def test_zero_sessions_cannot_reenter_after_a_visit_today(self):
         branch = make_branch()
         branch["members"][0]["sessionsLeft"] = 0

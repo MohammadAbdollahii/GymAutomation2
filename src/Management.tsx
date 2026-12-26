@@ -317,19 +317,26 @@ function Members({ branch, updateBranch }: Workspace) {
   const [editing, setEditing] = useState<Member | null>(null);
   const [renewing, setRenewing] = useState<Member | null>(null);
   const [history, setHistory] = useState<Member | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const regular = branch.members.filter((member) => !member.isGuest);
   const term = digits(search.trim());
   const cardTerm = normalizeCardId(search.trim());
   const filtered = regular.filter((member) => {
     const matches = member.name.includes(search.trim()) || digits(member.phone).includes(term) || normalizeCardId(member.cardId).includes(cardTerm);
-    return matches && (status === "all" || statusOf(member).key === status);
+    return matches && (status === "all" || statusOf(member, now).key === status);
   });
   const rows: TableRow[] = filtered.map((member) => [
     member.name,
     <bdi>{member.phone || "—"}</bdi>,
     <bdi>{member.cardId || "—"}</bdi>,
     branch.plans.find((plan) => plan.id === member.plan)?.name ?? "—",
-    <StatusBadge label={statusOf(member).label} color={statusOf(member).color} />,
+    fa(member.sessionsLeft),
+    fa(Math.max(0, daysLeft(member, now))),
+    <StatusBadge label={statusOf(member, now).label} color={statusOf(member, now).color} />,
     <div className="table-actions">
       <button className="row-button" aria-label={`ویرایش ${member.name}`} onClick={() => setEditing(member)}><Edit3 size={16} /></button>
       <button className="row-button" onClick={() => setRenewing(member)}>تمدید و پرداخت</button>
@@ -349,7 +356,7 @@ function Members({ branch, updateBranch }: Workspace) {
           <option value="all">همه وضعیت‌ها</option><option value="active">فعال</option><option value="expired">منقضی</option><option value="nosessions">بدون جلسه</option><option value="debt">بدهکار</option><option value="inactive">غیرفعال</option>
         </select>
       </div>
-      <Table columns={["نام", "تلفن", "کد کارت", "پلن", "وضعیت", "عملیات"]} rows={rows} />
+      <Table columns={["نام", "تلفن", "کد کارت", "پلن", "جلسه باقی‌مانده", "روز باقی‌مانده", "وضعیت", "عملیات"]} rows={rows} />
       {editing && <MemberEditor key={editing.id} branch={branch} updateBranch={updateBranch} member={editing} close={() => setEditing(null)} />}
       {renewing && <RenewDialog branch={branch} updateBranch={updateBranch} member={renewing} close={() => setRenewing(null)} />}
       {history && <MemberHistory branch={branch} member={history} close={() => setHistory(null)} />}

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { DoorOpen, LogIn, LogOut, ScanLine, UserRoundPlus } from "lucide-react";
-import { DAY, digits, fa, localTime, money, startOfDay, type Workspace } from "./club";
-import { checkOut, insideMembers, registerGuest, scanCard, statusOf, type ScanResult } from "./gym";
+import { digits, fa, localTime, money, startOfDay, type Workspace } from "./club";
+import { checkOut, daysLeft, insideMembers, registerGuest, scanCard, statusOf, type ScanResult } from "./gym";
 import { Actions, Dialog, Heading, TextField } from "./UI";
 import { KpiGrid } from "./widgets";
 
@@ -65,7 +65,7 @@ export function Reception({ branch, updateBranch, notify }: Workspace) {
     ? branch.plans.find((plan) => plan.id === result.member?.plan)?.name ?? "—"
     : "مهمان";
   const monthNow = new Date(now);
-  const remainingDays = result?.member ? Math.round((result.member.expires - now) / DAY) : 0;
+  const remainingDays = result?.member ? daysLeft(result.member, now) : 0;
   const monthlyVisits = result?.member
     ? branch.visits.filter((visit) => {
         const date = new Date(visit.at);
