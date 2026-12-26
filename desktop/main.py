@@ -213,6 +213,7 @@ class PadraWindow(QMainWindow):
                 0, lambda: self.notify("فایل اصلی قابل خواندن نبود. تغییرات در فایل جداگانه ذخیره می‌شود.")
             )
         self.access = DemoAccess(self.folder)
+        self._finance_locked = True
         self.department, self.page, self.tab = "men", "settings", "security"
         self.dynamic = None
         self._setup()
@@ -370,6 +371,12 @@ class PadraWindow(QMainWindow):
             self.club.update(changes)
             self.commit()
 
+    def finance_locked(self):
+        return self._finance_locked
+
+    def set_finance_locked(self, locked):
+        self._finance_locked = bool(locked)
+
     def unlock(self, section):
         dialog = AccessDialog(self, section, self.folder)
         result = dialog.exec()
@@ -397,10 +404,14 @@ class PadraWindow(QMainWindow):
             self.notify(SECTIONS[key] + " فعال شد.")
 
     def navigate(self, page, tab=None):
-        if self.security.busy or (page == "finance" and self.page != page and not self.unlock("accounts")):
-            self.sidebar.links[self.page].setChecked(True)
-            self.tabs[self.tab].setChecked(True)
+        if self.security.busy:
             return
+        if page == "finance" and self.page != page and self._finance_locked:
+            if not self.unlock("accounts"):
+                self.sidebar.links[self.page].setChecked(True)
+                self.tabs[self.tab].setChecked(True)
+                return
+            self._finance_locked = False
         if page != self.page or tab and self.tab != tab:
             self.security.clear()
         self.page, self.tab = page, tab or self.tab

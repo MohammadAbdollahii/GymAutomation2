@@ -20,6 +20,11 @@ except ImportError:  # pragma: no cover - used by the standalone desktop app
 
 MAX_DESKTOP_JSON_BYTES = 4_000_000
 MAX_SAFE_INTEGER = 2**53 - 1
+_CARD_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _card_key(value: Any) -> str:
+    return ("" if value is None else str(value)).strip().translate(_CARD_DIGITS).lower()
 
 
 def _text(value: Any) -> bool:
@@ -40,7 +45,7 @@ def _validate_branch(branch: Any, label: str) -> None:
     for group in ("plans", "members", "visits", "entries"):
         if not isinstance(branch.get(group), list):
             raise MigrationError(f"فیلد {group} در بخش {label} معتبر نیست.")
-    for group in ("payments", "adjustments"):
+    for group in ("payments", "adjustments", "manualEntries"):
         if group in branch and not isinstance(branch[group], list):
             raise MigrationError(f"فیلد {group} در بخش {label} معتبر نیست.")
     plan_ids: set[int] = set()
@@ -52,13 +57,31 @@ def _validate_branch(branch: Any, label: str) -> None:
         if plan["id"] in plan_ids:
             raise MigrationError(f"شناسه پلن تکراری در بخش {label}.")
         plan_ids.add(plan["id"])
+    card_ids: set[str] = set()
     for member in branch["members"]:
         if not isinstance(member, dict) or not _text(member.get("name")) or not _text(member.get("phone")):
             raise MigrationError(f"عضو بخش {label} معتبر نیست.")
+        if type(member.get("isGuest", False)) is not bool:
+            raise MigrationError(f"وضعیت مهمان عضو بخش {label} معتبر نیست.")
+        if not member.get("isGuest", False):
+            card = member.get("cardId", "")
+            if card is None:
+                card = ""
+            if not _text(card) or len(card) > 100:
+                raise MigrationError(f"کد کارت عضو بخش {label} معتبر نیست.")
+            key = _card_key(card)
+            # Older records may predate card codes; the editor requires one for
+            # new/edited members, while persistence still rejects duplicates.
+            if key:
+                if key in card_ids:
+                    raise MigrationError(f"کد کارت تکراری در بخش {label}.")
+                card_ids.add(key)
         if not _number(member.get("id")) or not _number(member.get("plan")):
             raise MigrationError(f"شناسه یا پلن عضو بخش {label} معتبر نیست.")
-        if member["plan"] not in plan_ids or type(member.get("active")) is not bool:
-            raise MigrationError(f"وضعیت یا پلن عضو بخش {label} معتبر نیست.")
+        if type(member.get("active")) is not bool:
+            raise MigrationError(f"وضعیت عضو بخش {label} معتبر نیست.")
+        if not member.get("isGuest", False) and member["plan"] not in plan_ids:
+            raise MigrationError(f"پلن عضو بخش {label} معتبر نیست.")
     for visit in branch["visits"]:
         if not isinstance(visit, dict) or not _text(visit.get("name")) or not _number(visit.get("enter")):
             raise MigrationError(f"تردد بخش {label} معتبر نیست.")
@@ -67,12 +90,13 @@ def _validate_branch(branch: Any, label: str) -> None:
         for field in ("exit", "member"):
             if visit[field] is not None and not _number(visit[field]):
                 raise MigrationError(f"مقدار {field} در تردد بخش {label} معتبر نیست.")
-    for entry in branch["entries"]:
-        if not isinstance(entry, dict) or not _text(entry.get("label")) or not _number(entry.get("time")):
-            raise MigrationError(f"تراکنش بخش {label} معتبر نیست.")
-        amount = entry.get("amount")
-        if type(amount) is not int or abs(amount) > MAX_SAFE_INTEGER:
-            raise MigrationError(f"مبلغ تراکنش بخش {label} معتبر نیست.")
+    for group in ("entries", "manualEntries"):
+        for entry in branch.get(group, []):
+            if not isinstance(entry, dict) or not _text(entry.get("label")) or not _number(entry.get("time")):
+                raise MigrationError(f"تراکنش بخش {label} معتبر نیست.")
+            amount = entry.get("amount")
+            if type(amount) is not int or abs(amount) > MAX_SAFE_INTEGER:
+                raise MigrationError(f"مبلغ تراکنش بخش {label} معتبر نیست.")
 
 
 def validate_desktop_club(data: Any) -> None:
@@ -186,9 +210,10 @@ def _desktop_branch(branch: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     for entry in branch["entries"]:
         entries.append({"label": entry["label"], "amount": entry["amount"], "time": entry["time"]})
     entries.sort(key=lambda row: row["time"], reverse=True)
+    manual = copy.deepcopy(branch["entries"])
 
-    # Desktop finance uses entries rather than the newer payments/adjustments
-    # arrays.  Keep the raw records under legacy keys so no information is lost.
+    # Keep the combined legacy ledger for older backups, plus separate raw
+    # payment/manual groups so the new finance screen does not double-count.
     result = {
         "allowGuests": branch["allowGuests"],
         "fee": branch["fee"],
@@ -202,6 +227,9 @@ def _desktop_branch(branch: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         "members": members,
         "visits": visits,
         "entries": entries,
+        "manualEntries": manual,
+        "payments": copy.deepcopy(branch["payments"]),
+        "adjustments": copy.deepcopy(branch["adjustments"]),
         "legacyPayments": copy.deepcopy(branch["payments"]),
         "legacyAdjustments": copy.deepcopy(branch["adjustments"]),
     }

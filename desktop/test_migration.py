@@ -189,6 +189,7 @@ class MigrationTests(unittest.TestCase):
         men = data["men"]
         self.assertEqual(len(men["members"]), 1)
         self.assertEqual(men["members"][0]["name"], "علی تستی")
+        self.assertEqual(men["members"][0]["cardId"], "1001")
         self.assertEqual(men["members"][0]["plan"], 1)
         self.assertEqual(len(men["visits"]), 2)
         member_visit = next(visit for visit in men["visits"] if visit["member"] == 1)

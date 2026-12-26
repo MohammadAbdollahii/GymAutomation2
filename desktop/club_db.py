@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover - standalone desktop application
     from desktop_migration import validate_desktop_club
     from migrate_gym_db import MigrationError
 
-ENTITY_GROUPS = ("plans", "members", "visits", "entries", "payments", "adjustments")
+ENTITY_GROUPS = ("plans", "members", "visits", "entries", "payments", "adjustments", "manualEntries")
 BRANCHES = ("men", "women")
 
 

@@ -1,27 +1,75 @@
 """Example club screens for trying the navigation, independent of the editor."""
 
+import base64
 import csv
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from club_logic import (
+    DAY_MS,
+    adjust_member as adjust_member_logic,
+    absent_members,
+    days_left,
+    enter_member,
+    financial_records,
+    last_visits,
+    next_id,
+    normalize_card_id,
+    normalize_member,
+    register_guest as register_guest_logic,
+    renew_member as renew_member_logic,
+    scan_card as scan_card_logic,
+    revenue_stats,
+    start_of_day,
+    status_of,
+    visit_stats,
+    visits_between,
+)
+from charts import BarChart, KpiGrid, LineChart
 from demo_data import date_text, fa, now, read_club, save_club, time_text
+from jalali import format_jalali, parse_jalali_date, start_of_jalali_month
+from jalali_date import JalaliDateField
 from demo_dialogs import Dialog, Editor, action_row, input_line
-from desktop_migration import MigrationError, migrate_desktop
+from desktop_migration import MigrationError, migrate_desktop, validate_desktop_club
 from padra.security import SECTIONS
-from padra.ui import ALIGN, GOLD, MUTED, Button, Text, box, divider, font, heading
+from padra.ui import ALIGN, GOLD, MUTED, TEXT, Button, Text, box, divider, font, heading
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFrame,
     QHeaderView,
     QLineEdit,
     QTableWidget,
     QTableWidgetItem,
+    QWidget,
 )
 
 
 def digits(text):
     return "".join(str(int(c)) if c.isdecimal() else c for c in text)
+
+
+STATUS_LABELS = {
+    "active": "فعال",
+    "expired": "منقضی",
+    "nosessions": "بدون جلسه",
+    "debt": "بدهکار",
+    "inactive": "غیرفعال",
+}
+WEEKDAYS = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"]
+
+
+def clear_layout(layout):
+    while layout.count():
+        item = layout.takeAt(0)
+        widget = item.widget()
+        if widget is not None:
+            widget.deleteLater()
+        child = item.layout()
+        if child is not None:
+            clear_layout(child)
 
 
 def action(title, handler, *, primary=False, glyph=None, width=160):
@@ -52,7 +100,7 @@ class DemoPage(QFrame):
             "plans": self.plans,
             "finance": self.finance,
             "visits": self.reports,
-            "reports": self.reports,
+            "reports": self.summary_reports,
         }
         build[name]()
 
@@ -131,7 +179,8 @@ class DemoPage(QFrame):
             return
         try:
             data = read_club(path)
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            validate_desktop_club(data)
+        except (MigrationError, OSError, ValueError, KeyError, TypeError, RecursionError):
             self.host.notify("فایل پشتیبان معتبر نیست یا بیشتر از ۴ مگابایت است.")
             return
         confirm = Dialog(self, "بازیابی اطلاعات")
@@ -186,9 +235,9 @@ class DemoPage(QFrame):
         visits = self.data["visits"]
         today = date_text(now())
         for label, count, destination in (
-            ("اعضای فعال", sum(m["active"] for m in self.data["members"]), "members"),
+            ("اعضای فعال", sum(m.get("active", True) and not m.get("isGuest", False) for m in self.data["members"]), "members"),
             ("حاضرین در باشگاه", sum(v["exit"] is None for v in visits), "reception"),
-            ("ورودهای امروز", sum(date_text(v["enter"]) == today for v in visits), "visits"),
+            ("ورودهای امروز", sum(date_text(v["enter"]) == today and v.get("kind", "in") != "denied" for v in visits), "visits"),
             ("پلن‌های عضویت", len(self.data["plans"]), "plans"),
         ):
             self.body.addWidget(divider())
@@ -197,7 +246,7 @@ class DemoPage(QFrame):
             row.clicked.connect(lambda _=False, key=destination: self.host.navigate(key))
             self.body.addWidget(row)
 
-    def table(self, columns, rows):
+    def table_widget(self, columns, rows):
         grid = QTableWidget(len(rows), len(columns))
         grid.setHorizontalHeaderLabels(columns)
         grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -225,6 +274,10 @@ class DemoPage(QFrame):
                     item = QTableWidgetItem(value)
                     item.setTextAlignment(ALIGN.AlignCenter)
                     grid.setItem(i, j, item)
+        return grid
+
+    def table(self, columns, rows):
+        grid = self.table_widget(columns, rows)
         self.body.addWidget(grid)
         return grid
 
@@ -233,54 +286,123 @@ class DemoPage(QFrame):
         controls = box(horizontal=True)
         query = QLineEdit()
         query.setMaximumWidth(350)
-        query.setPlaceholderText("جستجوی نام یا شماره همراه")
+        query.setPlaceholderText("جستجوی نام، شماره همراه یا کد")
         controls.addWidget(query)
         controls.addStretch()
         if not reception:
             controls.addWidget(action("عضو جدید", self.edit_member, primary=True, glyph="Plus"))
         elif self.data["allowGuests"]:
+            controls.addWidget(action("اسکن کارت", self.scan, glyph="ScanLine"))
             controls.addWidget(action("پذیرش مهمان", self.guest, primary=True, glyph="Plus"))
         else:
+            controls.addWidget(action("اسکن کارت", self.scan, glyph="ScanLine"))
             controls.addWidget(action("تنظیمات پذیرش", lambda: self.host.navigate("settings", "guests")))
         self.body.addLayout(controls)
         visits = [v for v in self.data["visits"] if not v["exit"]]
         plans = {p["id"]: p["name"] for p in self.data["plans"]}
+        timestamp = now()
         rows = []
         if reception:
             for guest in (v for v in visits if v["member"] is None):
                 rows.append(
-                    [guest["name"], "مهمان", "تک‌جلسه", "حاضر", ("ثبت خروج", lambda g=guest: self.exit(g))]
+                    [
+                        guest["name"],
+                        "مهمان",
+                        "",
+                        "تک‌جلسه",
+                        "حاضر",
+                        ("ثبت خروج", lambda g=guest: self.exit(g)),
+                    ]
                 )
         for m in self.data["members"]:
-            status = "فعال" if m["active"] else "غیرفعال"
-            edit = ("ویرایش", lambda item=m: self.edit_member(item))
+            if m.get("isGuest", False):
+                continue
+            normalized = normalize_member(m, self.data, timestamp)
+            status = STATUS_LABELS[status_of(normalized, timestamp)]
+            edit = ("مدیریت", lambda item=m: self.member_actions(item))
             if reception:
+                edit = ("ویرایش", lambda item=m: self.edit_member(item))
                 visit = next((v for v in visits if v["member"] == m["id"]), None)
                 status = "حاضر از " + time_text(visit["enter"]) if visit else "خارج از باشگاه"
                 if visit:
                     edit = ("ثبت خروج", lambda v=visit: self.exit(v))
-                elif m["active"]:
+                elif normalized.get("active", True):
                     edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]))
                 else:
                     edit = "غیرفعال"
-            rows.append([m["name"], m["phone"], plans[m["plan"]], status, edit])
-        grid = self.table(["نام و نام خانوادگی", "شماره همراه", "پلن عضویت", "وضعیت", "عملیات"], rows)
+            rows.append(
+                [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans[m["plan"]], status, edit]
+            )
+        grid = self.table(
+            ["نام و نام خانوادگی", "شماره همراه", "کد عضویت / کارت", "پلن عضویت", "وضعیت", "عملیات"],
+            rows,
+        )
 
         def filter_rows(value):
+            term = digits(value.strip()).lower()
             for index, row in enumerate(rows):
-                grid.setRowHidden(index, digits(value.strip()) not in " ".join(row[:2]))
+                haystack = digits(" ".join(str(row[i]) for i in range(3))).lower()
+                grid.setRowHidden(index, term not in haystack)
 
         query.textChanged.connect(filter_rows)
 
     def edit_member(self, member=None):
         m = member or {}
+        timestamp = now()
+        current = normalize_member(m, self.data, timestamp) if member else {}
+        first_plan = self.data["plans"][0]
+        initial_days = days_left(current, timestamp) if member else first_plan.get("days", 30)
+        photo = m.get("photo", "")
         editor = Editor(self, "ویرایش عضو" if member else "عضو جدید")
         editor.line("name", "نام و نام خانوادگی", m.get("name", ""))
         editor.line("phone", "شماره همراه", m.get("phone", ""), 11)
+        editor.line("cardId", "کد عضویت / شماره کارت", m.get("cardId", ""), 100)
         editor.options(
-            "plan", "پلن عضویت", [(p["id"], p["name"]) for p in self.data["plans"]], m.get("plan")
+            "plan",
+            "پلن عضویت",
+            [(p["id"], p["name"]) for p in self.data["plans"]],
+            m.get("plan", first_plan["id"]),
         )
+        editor.line("days", "روز باقی‌مانده", str(initial_days), 4)
+        editor.line(
+            "sessionsLeft",
+            "جلسه باقی‌مانده",
+            str(current.get("sessionsLeft", first_plan.get("sessions", 0)) if member else first_plan.get("sessions", 0)),
+            4,
+        )
+        editor.line("debt", "بدهی (تومان)", str(current.get("debt", 0) if member else 0), 12)
         editor.flag("active", "عضویت فعال", m.get("active", True))
+        photo_label = Text("عکس انتخاب شده" if photo else "بدون عکس", 13, 500, MUTED)
+        editor.body.addWidget(photo_label)
+
+        def choose_photo():
+            nonlocal photo
+            path, _ = QFileDialog.getOpenFileName(self, "انتخاب عکس عضو", "", "Images (*.png *.jpg *.jpeg *.webp)")
+            if not path:
+                return
+            source = Path(path)
+            try:
+                if source.stat().st_size > 1_000_000:
+                    self.host.notify("حجم عکس نباید بیشتر از ۱ مگابایت باشد.")
+                    return
+                mime = {
+                    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"
+                }.get(source.suffix.lower())
+                if not mime:
+                    self.host.notify("فرمت عکس پشتیبانی نمی‌شود.")
+                    return
+                photo = "data:" + mime + ";base64," + base64.b64encode(source.read_bytes()).decode("ascii")
+                photo_label.setText("عکس انتخاب شد")
+            except OSError:
+                self.host.notify("خواندن عکس ممکن نبود.")
+
+        def remove_photo():
+            nonlocal photo
+            photo = ""
+            photo_label.setText("بدون عکس")
+
+        editor.body.addWidget(action("انتخاب عکس", choose_photo, width=150))
+        editor.body.addWidget(action("حذف عکس", remove_photo, width=150))
 
         def validate(changes):
             value = changes["phone"] = digits(changes["phone"])
@@ -288,31 +410,278 @@ class DemoPage(QFrame):
                 return "شماره همراه باید ۱۱ رقم و با ۰۹ شروع شود."
             if any(other["phone"] == value and other is not member for other in self.data["members"]):
                 return "این شماره قبلا ثبت شده است."
+            code = normalize_card_id(changes["cardId"])
+            changes["cardId"] = code
+            if not code:
+                return "کد عضویت یا شماره کارت را وارد کنید."
+            if any(
+                other is not member
+                and normalize_card_id(other.get("cardId", "")) == code
+                for other in self.data["members"]
+            ):
+                return "این کد برای عضو دیگری ثبت شده است."
+            for key in ("sessionsLeft", "debt"):
+                number = digits(changes[key])
+                if not number.isdecimal():
+                    return "جلسه و بدهی باید اعداد صحیح و غیر منفی باشند."
+                changes[key] = int(number)
+            day_value = digits(changes["days"])
+            unsigned_day = day_value[1:] if day_value.startswith("-") else day_value
+            if not unsigned_day.isdecimal():
+                return "روز باقی‌مانده باید عدد صحیح باشد."
+            changes["days"] = int(day_value)
+            if changes["days"] < 0 and changes["days"] != initial_days:
+                return "روز باقی‌مانده نمی‌تواند منفی باشد."
 
         changes = editor.get_values(validate)
-        if changes:
-            if member:
-                member.update(changes)
-            else:
-                self.data["members"].insert(0, dict(id=now(), **changes))
-            self.host.commit("اطلاعات عضو ذخیره شد.")
-
-    def check_in(self, name, member=None):
-        t = now()
-        self.data["visits"].insert(0, {"name": name, "member": member, "enter": t, "exit": None})
-        if member is None and self.data["fee"]:
-            self.data["entries"].insert(
-                0, {"label": "پذیرش مهمان: " + name, "amount": self.data["fee"], "time": t}
+        if not changes:
+            return
+        timestamp = now()
+        if member:
+            adjustment_values = {"sessions": changes["sessionsLeft"], "debt": changes["debt"]}
+            if changes["days"] != initial_days:
+                adjustment_values["days"] = changes["days"]
+            adjusted, logged = adjust_member_logic(
+                self.data, member["id"], adjustment_values, timestamp,
             )
-        self.host.commit("ورود ثبت شد.")
+            adjusted_member = next(row for row in adjusted["members"] if row["id"] == member["id"])
+            basic = dict(member)
+            basic.update(
+                name=changes["name"].strip(),
+                phone=changes["phone"],
+                cardId=changes["cardId"],
+                plan=changes["plan"],
+                active=changes["active"],
+                sessionsLeft=adjusted_member["sessionsLeft"],
+                expires=adjusted_member["expires"],
+                debt=adjusted_member["debt"],
+            )
+            if photo:
+                basic["photo"] = photo
+            else:
+                basic.pop("photo", None)
+            adjusted["members"] = [basic if row["id"] == member["id"] else row for row in adjusted["members"]]
+            self.club[self.host.department] = adjusted
+            self.data = adjusted
+            self.host.commit("اطلاعات عضو ذخیره شد و اصلاح دستی ثبت شد." if logged else "اطلاعات عضو ذخیره شد.")
+        else:
+            days = changes["days"]
+            created = {
+                "id": next_id(self.data["members"]),
+                "name": changes["name"].strip(),
+                "phone": changes["phone"],
+                "cardId": changes["cardId"],
+                "plan": changes["plan"],
+                "active": changes["active"],
+                "expires": start_of_day(timestamp) + days * DAY_MS,
+                "sessionsLeft": changes["sessionsLeft"],
+                "debt": changes["debt"],
+                "isGuest": False,
+            }
+            if photo:
+                created["photo"] = photo
+            self.data["members"].insert(0, created)
+            self.host.commit("عضو جدید ثبت شد.")
+
+    def member_actions(self, member):
+        dialog = Dialog(self, member["name"])
+        dialog.body.addWidget(Text("مدیریت عضویت و پرداخت", 15, 600, MUTED))
+
+        def run(handler):
+            dialog.reject()
+            handler()
+
+        actions = [
+            ("ویرایش اطلاعات", lambda: self.edit_member(member)),
+            ("تمدید عضویت و پرداخت", lambda: self.renew(member)),
+            ("تاریخچه", lambda: self.member_history(member)),
+            (
+                "غیرفعال کردن کارت" if member.get("active", True) else "فعال‌سازی کارت",
+                lambda: self.toggle_member(member),
+            ),
+        ]
+        for label, handler in actions:
+            dialog.body.addWidget(action(label, lambda h=handler: run(h), width=300))
+        close = Button("بستن", height=42)
+        close.clicked.connect(dialog.reject)
+        dialog.body.addWidget(close)
+        dialog.exec()
+
+    def toggle_member(self, member):
+        member["active"] = not member.get("active", True)
+        self.host.commit("وضعیت کارت تغییر کرد.")
+
+    def renew(self, member):
+        current = normalize_member(member, self.data, now())
+        editor = Editor(self, "تمدید عضویت و پرداخت")
+        editor.body.addWidget(
+            Text(f"{current['name']} — بدهی فعلی: {fa(current['debt'])} تومان", 14, 500, MUTED)
+        )
+        plans = [(None, "فقط پرداخت بدهی")] + [
+            (plan["id"], plan["name"]) for plan in self.data["plans"] if plan.get("active", True)
+        ]
+        selected = current.get("plan") if any(plan[0] == current.get("plan") for plan in plans) else None
+        editor.options("plan", "پلن", plans, selected)
+        editor.line("discount", "تخفیف", "0", 12)
+        editor.options("unit", "واحد تخفیف", [("amount", "تومان"), ("percent", "درصد")], "amount")
+        initial_plan = next((plan for plan in self.data["plans"] if plan["id"] == selected), None)
+        editor.line("paid", "مبلغ پرداختی (تومان)", initial_plan["price"] if initial_plan else current["debt"], 12)
+        summary = Text("", 13, 500, MUTED, wrap=True)
+        editor.body.addWidget(summary)
+
+        def update_summary(*_):
+            plan = next((row for row in self.data["plans"] if row["id"] == editor.fields["plan"].currentData()), None)
+            price = plan.get("price", 0) if plan else 0
+            discount_text = digits(editor.fields["discount"].text())
+            paid_text = digits(editor.fields["paid"].text())
+            discount_value = int(discount_text) if discount_text.isdecimal() else 0
+            paid_value = int(paid_text) if paid_text.isdecimal() else 0
+            if editor.fields["unit"].currentData() == "percent":
+                discount_amount = min(price, int(price * discount_value / 100 + 0.5))
+            else:
+                discount_amount = min(price, discount_value)
+            debt_after = max(0, current.get("debt", 0) + price - discount_amount - paid_value)
+            summary.setText(
+                f"قیمت پلن: {fa(price)} تومان\nتخفیف: {fa(discount_amount)} تومان\n"
+                f"بدهی بعد از ثبت: {fa(debt_after)} تومان"
+            )
+
+        for field in ("plan", "unit"):
+            editor.fields[field].currentIndexChanged.connect(update_summary)
+        for field in ("discount", "paid"):
+            editor.fields[field].textChanged.connect(update_summary)
+        update_summary()
+
+        def validate(changes):
+            for key in ("discount", "paid"):
+                value = digits(changes[key])
+                if not value.isdecimal():
+                    return "مبلغ و تخفیف باید اعداد صحیح و غیر منفی باشند."
+                changes[key] = int(value)
+            if changes["unit"] == "percent" and changes["discount"] > 100:
+                return "تخفیف درصدی نمی‌تواند بیشتر از ۱۰۰ باشد."
+            plan = next((row for row in self.data["plans"] if row["id"] == changes["plan"]), None)
+            price = plan.get("price", 0) if plan else 0
+            if changes["unit"] == "percent":
+                changes["discountAmount"] = int(price * changes["discount"] / 100 + 0.5)
+            else:
+                changes["discountAmount"] = changes["discount"]
+            changes["discountAmount"] = min(price, changes["discountAmount"])
+
+        value = editor.get_values(validate, "ثبت پرداخت")
+        if not value:
+            return
+        try:
+            updated, _ = renew_member_logic(
+                self.data, current["id"], value["plan"], value["paid"], value["discountAmount"], now()
+            )
+        except ValueError as error:
+            self.host.notify(str(error))
+            return
+        self.club[self.host.department] = updated
+        self.data = updated
+        self.host.commit("تمدید عضویت و پرداخت ثبت شد.")
+
+    def member_history(self, member):
+        dialog = Dialog(self, f"تاریخچه {member['name']}")
+        mode = QComboBox()
+        mode.addItem("آخرین مراجعات", "visits")
+        mode.addItem("آخرین پرداخت‌ها", "payments")
+        mode.addItem("اصلاحات دستی", "adjustments")
+        dialog.body.addWidget(mode)
+        holder = QWidget()
+        holder_layout = box(holder)
+        dialog.body.addWidget(holder)
+
+        def refresh():
+            while holder_layout.count():
+                item = holder_layout.takeAt(0)
+                if item.widget() is not None:
+                    item.widget().deleteLater()
+            kind = mode.currentData()
+            if kind == "visits":
+                rows = [
+                    [date_text(v["enter"]), time_text(v["enter"]), time_text(v["exit"]) if v.get("exit") else "حاضر"]
+                    for v in sorted(
+                        (v for v in self.data.get("visits", []) if v.get("member") == member["id"]),
+                        key=lambda v: v["enter"], reverse=True,
+                    )[:30]
+                ]
+                columns = ["تاریخ", "ورود", "خروج"]
+            elif kind == "payments":
+                payments = self.data.get("payments") or self.data.get("legacyPayments", [])
+                rows = [
+                    [date_text(p["time"]), p.get("plan", ""), fa(p.get("amount", 0)), fa(p.get("discount", 0)) or "—"]
+                    for p in sorted(
+                        (p for p in payments if p.get("member") == member["id"]),
+                        key=lambda p: p.get("time", 0), reverse=True,
+                    )[:30]
+                ]
+                columns = ["تاریخ", "پلن", "مبلغ", "تخفیف"]
+            else:
+                adjustments = self.data.get("adjustments") or self.data.get("legacyAdjustments", [])
+                rows = [
+                    [
+                        date_text(row["time"]),
+                        {"sessions": "جلسه", "days": "روز", "debt": "بدهی"}.get(row.get("field"), row.get("field", "")),
+                        f"{fa(row.get('oldValue', 0))} ← {fa(row.get('newValue', 0))}",
+                    ]
+                    for row in sorted(
+                        (row for row in adjustments if row.get("member") == member["id"]),
+                        key=lambda row: row.get("time", 0), reverse=True,
+                    )[:30]
+                ]
+                columns = ["تاریخ", "نوع اصلاح", "مقدار"]
+            holder_layout.addWidget(self.table_widget(columns, rows))
+
+        mode.currentIndexChanged.connect(lambda _=None: refresh())
+        refresh()
+        dialog.exec()
+
+    def apply_scan_result(self, updated, result):
+        self.data = updated
+        self.club[self.host.department] = updated
+        self.host.commit(result["message"])
+
+    def check_in(self, name, member=None, amount=None):
+        if member is not None:
+            updated, result = enter_member(self.data, member, now())
+            self.apply_scan_result(updated, result)
+            return
+        charge = self.data["fee"] if amount is None else amount
+        try:
+            updated, _ = register_guest_logic(self.data, charge, now())
+        except ValueError as error:
+            self.host.notify(str(error))
+            return
+        self.apply_scan_result(updated, {"message": "ورود مهمان ثبت شد."})
+
+    def scan(self):
+        editor = Editor(self, "اسکن کارت عضو")
+        editor.line("code", "کد کارت", "", 100)
+
+        def validate(changes):
+            if not normalize_card_id(changes["code"]):
+                return "کد کارت را وارد کنید."
+
+        value = editor.get_values(validate, "ثبت")
+        if value:
+            updated, result = scan_card_logic(self.data, value["code"], now())
+            self.apply_scan_result(updated, result)
 
     def guest(self):
         editor = Editor(self, "پذیرش مهمان")
-        editor.line("name", "نام و نام خانوادگی مهمان")
-        editor.body.addWidget(Text("هزینه: " + fa(self.data["fee"]) + " تومان", 14, 450, MUTED))
-        value = editor.get_values(label="ثبت ورود")
+        editor.body.addWidget(Text("نام مهمان: مهمان · بدون کد کارت", 14, 500, MUTED))
+        editor.line("amount", "مبلغ دریافتی (تومان)", self.data["fee"], 12)
+
+        def validate(changes):
+            if not changes["amount"].isdecimal():
+                return "مبلغ مهمان باید یک عدد صحیح و غیر منفی باشد."
+            changes["amount"] = int(changes["amount"])
+
+        value = editor.get_values(validate, "ثبت ورود")
         if value:
-            self.check_in(value["name"])
+            self.check_in("مهمان", amount=value["amount"])
 
     def exit(self, visit):
         visit["exit"] = now()
@@ -321,99 +690,352 @@ class DemoPage(QFrame):
     def plans(self):
         self.body.addWidget(action("پلن جدید", self.edit_plan, primary=True, glyph="Plus"))
         rows = [
-            [p["name"], fa(p["days"]), fa(p["price"]), ("ویرایش", lambda plan=p: self.edit_plan(plan))]
+            [
+                p["name"], fa(p["days"]), fa(p.get("sessions", 0)), fa(p["price"]),
+                ("فعال" if p.get("active", True) else "غیرفعال"),
+                ("ویرایش", lambda plan=p: self.edit_plan(plan)),
+            ]
             for p in self.data["plans"]
         ]
-        self.table(["نام پلن", "اعتبار (روز)", "مبلغ (تومان)", "عملیات"], rows)
+        self.table(["نام پلن", "روز", "جلسه", "مبلغ", "وضعیت", "عملیات"], rows)
 
     def edit_plan(self, plan=None):
         p = plan or {}
         editor = Editor(self, "ویرایش پلن" if plan else "پلن جدید")
         editor.line("name", "نام پلن", p.get("name", ""))
         editor.line("days", "مدت اعتبار (روز)", p.get("days", 30), 4)
+        editor.line("sessions", "تعداد جلسه", p.get("sessions", 16), 4)
         editor.line("price", "مبلغ (تومان)", p.get("price", ""), 12)
+        editor.flag("active", "پلن فعال", p.get("active", True))
 
         def validate(changes):
             for key in ("days", "price"):
                 if not changes[key].isdecimal() or not int(changes[key]):
                     return "مدت اعتبار و مبلغ باید عدد مثبت باشند."
                 changes[key] = int(changes[key])
+            if not changes["sessions"].isdecimal():
+                return "تعداد جلسه باید عدد صحیح و غیر منفی باشد."
+            changes["sessions"] = int(changes["sessions"])
 
         changes = editor.get_values(validate)
         if changes:
             if plan:
                 plan.update(changes)
             else:
-                self.data["plans"].append(dict(id=now(), **changes))
+                self.data["plans"].append(dict(id=next_id(self.data["plans"]), **changes))
             self.host.commit()
 
     def finance(self):
-        entries = self.data["entries"]
-        total = sum(e["amount"] for e in entries)
-        row = box(horizontal=True)
-        row.addWidget(Text("مانده: " + fa(total) + " تومان", 18, 700))
-        row.addStretch()
-        row.addWidget(action("تراکنش جدید", self.new_entry, primary=True, glyph="Plus"))
-        self.body.addLayout(row)
-        self.table(
-            ["شرح تراکنش", "تاریخ", "نوع", "مبلغ (تومان)"],
-            [
-                [
-                    e["label"],
-                    date_text(e["time"]),
-                    "درآمد" if e["amount"] > 0 else "هزینه",
-                    fa(abs(e["amount"])),
-                ]
-                for e in entries
-            ],
-        )
+        timestamp = now()
+        header = box(horizontal=True)
+        header.addStretch()
+        locked = self.host.finance_locked()
+        toggle = Button("باز کردن قفل" if locked else "قفل کردن", height=40)
+        toggle.clicked.connect(lambda _=False: self.toggle_finance_lock())
+        header.addWidget(toggle)
+        self.body.addLayout(header)
+        if locked:
+            self.body.addWidget(Text("حساب قفل است. برای مشاهده و ثبت تراکنش، رمز حساب را وارد کنید.", 14, 500, MUTED))
+        content = QWidget()
+        content_layout = box(content, gap=16)
+        self.body.addWidget(content)
 
-    def new_entry(self):
-        editor = Editor(self, "ثبت تراکنش")
-        editor.options("sign", "نوع تراکنش", [(1, "درآمد"), (-1, "هزینه")])
-        editor.line("label", "شرح تراکنش")
-        editor.line("amount", "مبلغ (تومان)", limit=12)
+        def refresh():
+            clear_layout(content_layout)
+            if self.host.finance_locked():
+                return
+            stats = revenue_stats(self.data, timestamp)
+            debt_members = sum(
+                normalize_member(row, self.data, timestamp).get("debt", 0) > 0
+                for row in self.data.get("members", []) if not row.get("isGuest", False)
+            )
+            money = lambda value: fa(round(value)) + " تومان"
+            content_layout.addWidget(KpiGrid([
+                {"label": "درآمد امروز", "value": money(stats["today"])},
+                {"label": "درآمد این ماه", "value": money(stats["month"]), "note": f"تخفیف ماه: {money(stats['discountsMonth'])}"},
+                {"label": "پیش‌بینی پایان ماه", "value": money(stats["projection"]), "note": "بر اساس میانگین روزانه این ماه"},
+                {"label": "بدهی معوق", "value": money(stats["debt"]), "note": f"{fa(debt_members)} عضو بدهکار"},
+            ]))
+            month_stats = stats["months"]
+            charts = box(horizontal=True, gap=12)
+            charts.addWidget(BarChart(
+                "سهم پلن‌ها از درآمد این ماه",
+                [label for label, _ in stats["plans"]],
+                [value for _, value in stats["plans"]],
+            ), 1)
+            charts.addWidget(BarChart(
+                "درآمد ۶ ماه اخیر (تومان)",
+                [item["label"] for item in month_stats],
+                [item["value"] for item in month_stats],
+            ), 1)
+            content_layout.addLayout(charts)
+            records = financial_records(self.data)
+            payments = [row for row in records if row["source"] == "payment"]
+            payment_rows = [[
+                date_text(row["time"]) + " " + time_text(row["time"]),
+                next((m.get("name", "") for m in self.data.get("members", []) if m.get("id") == row.get("member")), "—"),
+                row.get("plan", ""), fa(row.get("amount", 0)), fa(row.get("discount", 0)) or "—",
+            ] for row in payments[:12]]
+            bottom = box(horizontal=True, gap=12)
+            bottom.addWidget(self.table_widget(["تاریخ", "نام", "پلن", "مبلغ", "تخفیف"], payment_rows), 1)
+            bottom.addWidget(LineChart(
+                "درآمد تجمعی این ماه در برابر ماه قبل", stats["current"], stats["previous"], stats["monthLength"]
+            ), 1)
+            content_layout.addLayout(bottom)
+            ledger_rows = [[
+                date_text(row["time"]) + " " + time_text(row["time"]),
+                "پرداخت عضو" if row["source"] == "payment" else "تراکنش دستی",
+                row.get("label", ""), fa(abs(row.get("amount", 0))),
+                "درآمد" if row.get("amount", 0) >= 0 else "هزینه",
+            ] for row in records]
+            content_layout.addWidget(Text("دفتر پرداخت‌ها و تراکنش‌ها", 16, 650, TEXT))
+            content_layout.addWidget(self.table_widget(["تاریخ", "نوع", "شرح", "مبلغ", "جهت"], ledger_rows))
+            content_layout.addWidget(action("ثبت درآمد / هزینه دستی", self.manual_transaction, glyph="Plus"))
+
+        refresh()
+
+    def toggle_finance_lock(self):
+        if self.host.finance_locked():
+            if not self.host.unlock("accounts"):
+                return
+            self.host.set_finance_locked(False)
+        else:
+            self.host.set_finance_locked(True)
+        self.host.show_page()
+
+    def manual_transaction(self):
+        if self.host.finance_locked():
+            self.host.notify("حساب‌وکتاب قفل است. ابتدا آن را باز کنید.")
+            return
+        editor = Editor(self, "ثبت درآمد یا هزینه")
+        editor.line("label", "شرح", "", 12)
+        editor.line("amount", "مبلغ (تومان)", "", 12)
+        editor.options("kind", "نوع", [("income", "درآمد"), ("expense", "هزینه")], "income")
 
         def validate(changes):
-            if not changes["amount"].isdecimal() or not int(changes["amount"]):
-                return "مبلغ باید بیشتر از صفر باشد."
+            if not changes["label"].strip():
+                return "شرح تراکنش را وارد کنید."
+            value = digits(changes["amount"])
+            if not value.isdecimal() or int(value) <= 0:
+                return "مبلغ باید عدد صحیح و مثبت باشد."
+            changes["amount"] = int(value) * (1 if changes["kind"] == "income" else -1)
 
-        value = editor.get_values(validate, "ثبت تراکنش")
+        value = editor.get_values(validate)
         if value:
-            amount = int(value["amount"]) * value["sign"]
-            self.data["entries"].insert(0, {"label": value["label"], "amount": amount, "time": now()})
-            self.host.commit("تراکنش ثبت شد.")
+            target = self.data.setdefault("manualEntries", []) if "manualEntries" in self.data else self.data.setdefault("entries", [])
+            target.append({
+                "id": next_id(target), "label": value["label"].strip(),
+                "amount": value["amount"], "time": now(),
+            })
+            self.host.commit("تراکنش دستی ثبت شد.")
+
+    def visit_code(self, visit, blank=False):
+        member = next(
+            (m for m in self.data["members"] if m["id"] == visit.get("member")), None
+        )
+        value = (member.get("cardId", "") if member else "") or visit.get("cardId", "")
+        return str(value) if value else ("" if blank else "—")
+
+    def export_csv(self, filename, columns, rows):
+        path, _ = QFileDialog.getSaveFileName(self, "خروجی گزارش", filename, "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            with Path(path).open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(columns)
+                for row in rows:
+                    values = [str(value) for value in row]
+                    writer.writerow(
+                        ["'" + value if value.startswith(("+", "-", "=", "@")) else value for value in values]
+                    )
+            self.host.notify("گزارش ذخیره شد.")
+        except OSError:
+            self.host.notify("ذخیره فایل ممکن نبود.")
+
+    def summary_reports(self):
+        timestamp = now()
+        today = start_of_day(timestamp)
+        period = QComboBox()
+        period.setAccessibleName("بازه گزارش")
+        for label, value in (("امروز", "today"), ("۷ روز اخیر", "7"), ("۳۰ روز اخیر", "30"), ("۹۰ روز اخیر", "90"), ("این ماه", "month")):
+            period.addItem(label, value)
+        period.setCurrentIndex(2)
+        mode = QComboBox()
+        mode.setAccessibleName("نوع جدول گزارش")
+        mode.addItem("پرمراجعه‌ترین اعضا", "frequent")
+        mode.addItem("غایب‌ها (بیش از ۱۴ روز)", "absent")
+        controls = box(horizontal=True, gap=10)
+        controls.addWidget(period)
+        controls.addWidget(mode)
+        controls.addStretch()
+        controls.addWidget(action("خروجی تردد", lambda: export_visits_report(period), glyph="Download"))
+        controls.addWidget(action("خروجی اعضا", lambda: export_members_report(period), glyph="Download"))
+        self.body.addLayout(controls)
+        content = QWidget()
+        content_layout = box(content, gap=16)
+        self.body.addWidget(content)
+
+        def selected_range():
+            value = period.currentData()
+            if value == "today":
+                start, days = today, 1
+            elif value == "month":
+                month_date = start_of_jalali_month(datetime.fromtimestamp(timestamp / 1000).date())
+                start = int(datetime.combine(month_date, datetime.min.time()).timestamp() * 1000)
+                days = max(1, round((today - start) / DAY_MS) + 1)
+            else:
+                days = int(value)
+                start = today - (days - 1) * DAY_MS
+            return start, today + DAY_MS, days
+
+        def export_visits_report(period_widget):
+            start, end, _ = selected_range()
+            rows = []
+            for visit in visits_between(self.data, start, end):
+                name = visit["name"] + (
+                    " (مهمان)"
+                    if not visit.get("member") and visit.get("kind", "in") != "denied"
+                    else ""
+                )
+                code = self.visit_code(visit, blank=True)
+                entered = datetime.fromtimestamp(visit["enter"] / 1000)
+                if visit.get("kind", "in") == "denied":
+                    rows.append([format_jalali(entered.date(), True), time_text(visit["enter"]), name, code, "رد شد"])
+                    continue
+                rows.append([format_jalali(entered.date(), True), time_text(visit["enter"]), name, code, "ورود"])
+                if visit.get("exit"):
+                    exited = datetime.fromtimestamp(visit["exit"] / 1000)
+                    rows.append([format_jalali(exited.date(), True), time_text(visit["exit"]), name, code, "خروج"])
+            self.export_csv(
+                "gym-visits-report.csv", ["تاریخ", "ساعت", "نام", "کد", "نوع"], rows
+            )
+
+        def export_members_report(period_widget):
+            start, end, days = selected_range()
+            stats = visit_stats(self.data, start, end, days)
+            last = last_visits(self.data)
+            rows = []
+            for row in self.data.get("members", []):
+                member = normalize_member(row, self.data, timestamp)
+                if member.get("isGuest"):
+                    continue
+                member_id = member["id"]
+                last_at = last.get(member_id)
+                rows.append([
+                    member["name"], member.get("phone", ""), member.get("cardId", ""),
+                    fa(stats["perMember"].get(member_id, {}).get("count", 0)),
+                    format_jalali(datetime.fromtimestamp(last_at / 1000).date(), True) if last_at else "",
+                    fa(member.get("sessionsLeft", 0)), STATUS_LABELS[status_of(member, timestamp)],
+                ])
+            self.export_csv(
+                "gym-members.csv",
+                ["نام", "تلفن", "کد", "مراجعه در بازه", "آخرین مراجعه", "جلسه مانده", "وضعیت"],
+                rows,
+            )
+
+        def refresh():
+            clear_layout(content_layout)
+            start, end, days = selected_range()
+            stats = visit_stats(self.data, start, end, days)
+            average, stay_count = stats["stayAll"]
+            peak_hour = stats["peakHour"]
+            self_body_items = [
+                {"label": "مراجعه در این بازه", "value": fa(stats["total"]), "note": f"{fa(stats['guests'])} مهمان"},
+                {"label": "اعضای متمایز", "value": fa(stats["unique"]), "note": f"از {fa(len(self.data.get('members', [])))} ثبت‌شده"},
+                {"label": "میانگین روزانه", "value": fa(round(stats["perDay"], 1)), "note": "هر عضو در هر روز یک بار"},
+                {
+                    "label": "میانگین مدت حضور",
+                    "value": f"{fa(round(average))} دقیقه" if average is not None else "—",
+                    "note": f"{fa(stay_count)} خروج ثبت‌شده" if stay_count else "خروجی ثبت نشده",
+                },
+                {
+                    "label": "شلوغ‌ترین ساعت",
+                    "value": f"{fa(peak_hour)} تا {fa(peak_hour + 1)}" if peak_hour is not None else "—",
+                    "note": f"{fa(stats['hours'][peak_hour])} مراجعه" if peak_hour is not None else "",
+                },
+            ]
+            content_layout.addWidget(KpiGrid(self_body_items))
+            charts = box(horizontal=True, gap=12)
+            charts.addWidget(BarChart("ساعات شلوغی (ساعت ورود)", [fa(hour) for hour in range(24)], stats["hours"], stats["peakHour"]), 1)
+            charts.addWidget(BarChart("مراجعه به تفکیک روز هفته", WEEKDAYS, stats["weekdays"], stats["peakDay"]), 1)
+            content_layout.addLayout(charts)
+            last = last_visits(self.data)
+            if mode.currentData() == "frequent":
+                rows = []
+                ordered = sorted(stats["perMember"].items(), key=lambda item: item[1]["count"], reverse=True)
+                for member_id, item in ordered:
+                    member = next((row for row in self.data["members"] if row["id"] == member_id), {})
+                    rows.append([
+                        item["name"], fa(item["count"]), date_text(item["last"]) + " " + time_text(item["last"]),
+                        fa(member.get("sessionsLeft", 0)),
+                    ])
+                columns = ["نام", "تعداد مراجعه", "آخرین مراجعه", "جلسه مانده"]
+            else:
+                rows = []
+                for member in absent_members(self.data, timestamp):
+                    last_at = last.get(member["id"])
+                    rows.append([
+                        member["name"], date_text(last_at) if last_at else "—",
+                        fa((today - start_of_day(last_at)) // DAY_MS) if last_at else "—",
+                        fa(member.get("sessionsLeft", 0)),
+                    ])
+                columns = ["نام", "آخرین مراجعه", "روز غیبت", "جلسه مانده"]
+            content_layout.addWidget(self.table_widget(columns, rows))
+
+        period.currentIndexChanged.connect(lambda _=None: refresh())
+        mode.currentIndexChanged.connect(lambda _=None: refresh())
+        refresh()
 
     def reports(self):
         visits = self.data["visits"]
-        if self.name == "visits":
-            columns = ["نام", "نوع پذیرش", "تاریخ", "ورود", "خروج"]
+        is_visits = self.name == "visits"
+
+        def local_day(timestamp):
+            return datetime.fromtimestamp(timestamp / 1000).date()
+
+        def visit_code(visit):
+            member = next(
+                (m for m in self.data["members"] if m["id"] == visit.get("member")), None
+            )
+            value = (member.get("cardId", "") if member else "") or visit.get("cardId", "")
+            return str(value) if value else "—"
+
+        if is_visits:
+            columns = ["نام", "کد عضویت / کارت", "نوع", "تاریخ", "ورود", "خروج"]
             rows = [
                 [
                     v["name"],
-                    "عضو" if v["member"] else "مهمان",
+                    visit_code(v),
+                    "رد شد" if v.get("kind", "in") == "denied" else ("عضو" if v["member"] else "مهمان"),
                     date_text(v["enter"]),
                     time_text(v["enter"]),
                     time_text(v["exit"]) if v["exit"] else "حاضر",
                 ]
                 for v in visits
             ]
-            date_index = 2
+            row_days = [local_day(v["enter"]) for v in visits]
+            first_day = min(row_days) if row_days else date.today() - timedelta(days=29)
+            last_day = max(row_days) if row_days else date.today()
         else:
             columns = ["تاریخ", "تعداد ورود", "مهمان", "تعداد خروج"]
             days = {}
             for v in visits:
-                days.setdefault(date_text(v["enter"]), []).append(v)
+                days.setdefault(local_day(v["enter"]), []).append(v)
             rows = [
                 [
-                    day,
+                    date_text(group[0]["enter"]),
                     fa(len(group)),
                     fa(sum(not v["member"] for v in group)),
                     fa(sum(bool(v["exit"]) for v in group)),
                 ]
-                for day, group in days.items()
+                for group in days.values()
             ]
-            date_index = 0
+            row_days = list(days)
+            first_day = min(row_days) if row_days else date.today() - timedelta(days=29)
+            last_day = max(row_days) if row_days else date.today()
+
+        visible = [True] * len(rows)
 
         def download():
             path, _ = QFileDialog.getSaveFileName(self, "خروجی گزارش", "Padra-report.csv", "CSV (*.csv)")
@@ -424,24 +1046,63 @@ class DemoPage(QFrame):
                     writer = csv.writer(stream)
                     writer.writerow(columns)
                     for i, row in enumerate(rows):
-                        if not grid.isRowHidden(i):
+                        if visible[i]:
+                            values = [str(value) for value in row]
                             writer.writerow(
-                                ["'" + s if s.startswith(("+", "-", "=", "@")) else s for s in row]
+                                ["'" + value if value.startswith(("+", "-", "=", "@")) else value for value in values]
                             )
                 self.host.notify("گزارش ذخیره شد.")
             except OSError:
                 self.host.notify("ذخیره فایل ممکن نبود.")
 
-        controls = box(horizontal=True)
-        today = QCheckBox("فقط امروز")
-        controls.addWidget(today)
+        controls = box(horizontal=True, gap=10)
+        if is_visits:
+            start_field = JalaliDateField("از تاریخ (شمسی)", format_jalali(first_day, True))
+            end_field = JalaliDateField("تا تاریخ (شمسی)", format_jalali(last_day, True))
+            start_field.setMaximumWidth(250)
+            end_field.setMaximumWidth(250)
+
+            def apply_range():
+                try:
+                    start = parse_jalali_date(start_field.text())
+                    end = parse_jalali_date(end_field.text())
+                except ValueError as error:
+                    self.host.notify(str(error))
+                    return
+                if start > end:
+                    self.host.notify("تاریخ شروع نمی‌تواند بعد از تاریخ پایان باشد.")
+                    return
+                for i, day in enumerate(row_days):
+                    visible[i] = start <= day <= end
+                refresh()
+
+            def reset_range():
+                start_field.setText(format_jalali(first_day, True))
+                end_field.setText(format_jalali(last_day, True))
+                visible[:] = [True] * len(rows)
+                refresh()
+
+            controls.addWidget(start_field)
+            controls.addWidget(end_field)
+            controls.addWidget(action("نمایش", apply_range, primary=True, width=110))
+            controls.addWidget(action("همه", reset_range, width=90))
+        else:
+            today = QCheckBox("فقط امروز")
+
+            def filter_date(checked):
+                for i, day in enumerate(row_days):
+                    visible[i] = not checked or day == date.today()
+                refresh()
+
+            today.toggled.connect(filter_date)
+            controls.addWidget(today)
         controls.addStretch()
         controls.addWidget(action("خروجی CSV", download, glyph="Download"))
         self.body.addLayout(controls)
+
+        def refresh():
+            for i in range(len(rows)):
+                grid.setRowHidden(i, not visible[i])
+
         grid = self.table(columns, rows)
-
-        def filter_date(checked):
-            for i, row in enumerate(rows):
-                grid.setRowHidden(i, checked and row[date_index] != date_text(now()))
-
-        today.toggled.connect(filter_date)
+        refresh()

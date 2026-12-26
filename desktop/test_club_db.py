@@ -93,6 +93,26 @@ class ClubDatabaseTests(unittest.TestCase):
         self.assertEqual(loaded["men"]["fee"], 9999)
         self.assertEqual(loaded["men"]["members"][0]["name"], "نام جدید")
 
+    def test_guest_needs_no_card_code(self):
+        data = copy.deepcopy(self.data)
+        data["men"]["members"].append({
+            "id": 2, "name": "مهمان", "phone": "", "cardId": "", "plan": 0,
+            "active": True, "isGuest": True,
+        })
+        save_club_db(self.path, data)
+        loaded = read_club_db(self.path)
+        self.assertEqual(loaded["men"]["members"][-1]["cardId"], "")
+
+    def test_duplicate_normalized_card_is_not_written(self):
+        invalid = copy.deepcopy(self.data)
+        duplicate = copy.deepcopy(invalid["men"]["members"][0])
+        duplicate.update(id=2, phone="09120000001", cardId="۱۰۰۱")
+        invalid["men"]["members"].append(duplicate)
+        target = self.root / "duplicate-card.db"
+        with self.assertRaises(ClubStoreError):
+            save_club_db(target, invalid)
+        self.assertFalse(target.exists())
+
     def test_invalid_club_is_not_written(self):
         invalid = copy.deepcopy(self.data)
         invalid["men"]["members"][0]["plan"] = 999
