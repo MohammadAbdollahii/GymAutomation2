@@ -913,7 +913,7 @@ class DemoPage(QFrame):
         rows = [
             [
                 p["name"], fa(p["days"]), fa(p.get("sessions", 0)), fa(p["price"]),
-                ("فعال" if p.get("active", True) else "غیرفعال"),
+                colored_status("active" if p.get("active", True) else "inactive"),
                 ("ویرایش", lambda plan=p: self.edit_plan(plan)),
             ]
             for p in self.data["plans"]
