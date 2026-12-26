@@ -4,7 +4,8 @@ from demo_data import DEMO_PASSWORD, DemoAccess
 from padra.security import SECTIONS
 from padra.ui import ERROR, GOLD, MUTED, Button, SecretField, Text, box, divider, theme
 from PySide6.QtCore import Qt, Slot
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QLineEdit
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QGridLayout, QLineEdit, QWidget
 
 
 def input_line(layout, label, value="", limit=70):
@@ -51,16 +52,57 @@ class Dialog(QDialog):
         self.error.setText(message)
         self.error.show()
 
+    def exec(self):
+        """Open centered on the primary screen, including editor dialogs."""
+        self.adjustSize()
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            self.move(screen.availableGeometry().center() - self.rect().center())
+        return super().exec()
+
 
 class Editor(Dialog):
-    """Small edit forms used by the example member, plan and finance views."""
+    """Small edit forms, optionally arranged in equal-width columns."""
 
-    def __init__(self, parent, title):
+    def __init__(self, parent, title, columns=1):
         super().__init__(parent, title)
         self.fields = {}
+        self.columns = max(1, int(columns))
+        self.grid = None
+        self.grid_row = 0
+        self.grid_column = 0
+        if self.columns > 1:
+            self.setMinimumWidth(720)
+            self.grid = QGridLayout()
+            self.grid.setContentsMargins(0, 0, 0, 0)
+            self.grid.setHorizontalSpacing(16)
+            self.grid.setVerticalSpacing(12)
+            for column in range(self.columns):
+                self.grid.setColumnStretch(column, 1)
+            self.body.addLayout(self.grid)
+
+    def _grid_field(self, key, label, field, show_label=True):
+        self.fields[key] = field
+        container = QWidget()
+        layout = box(container, gap=6)
+        if show_label:
+            layout.addWidget(Text(label, 14, 580))
+        layout.addWidget(field)
+        self.grid.addWidget(container, self.grid_row, self.grid_column)
+        self.grid_column += 1
+        if self.grid_column >= self.columns:
+            self.grid_column = 0
+            self.grid_row += 1
 
     def line(self, key, label, initial="", limit=70):
-        self.fields[key] = input_line(self.body, label, initial, limit)
+        if self.grid is None:
+            self.fields[key] = input_line(self.body, label, initial, limit)
+            return
+        field = QLineEdit()
+        field.setAccessibleName(label)
+        field.setMaxLength(limit)
+        field.setText(str(initial))
+        self._grid_field(key, label, field)
 
     def options(self, key, label, items, selected=None):
         choice = QComboBox()
@@ -69,15 +111,21 @@ class Editor(Dialog):
             choice.addItem(text, value)
         if selected is not None:
             choice.setCurrentIndex(choice.findData(selected))
-        self.fields[key] = choice
-        self.body.addWidget(Text(label, 14, 580))
-        self.body.addWidget(choice)
+        if self.grid is None:
+            self.fields[key] = choice
+            self.body.addWidget(Text(label, 14, 580))
+            self.body.addWidget(choice)
+        else:
+            self._grid_field(key, label, choice)
 
     def flag(self, key, label, checked):
         checkbox = QCheckBox(label)
         checkbox.setChecked(checked)
-        self.body.addWidget(checkbox)
-        self.fields[key] = checkbox
+        if self.grid is None:
+            self.body.addWidget(checkbox)
+            self.fields[key] = checkbox
+        else:
+            self._grid_field(key, label, checkbox, show_label=False)
 
     def get_values(self, validate=None, label="ذخیره تغییرات"):
         self.body.addWidget(self.error)

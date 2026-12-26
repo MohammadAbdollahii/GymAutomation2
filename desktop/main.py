@@ -269,6 +269,12 @@ class PadraWindow(QMainWindow):
         row.addWidget(self.toggle)
         self.title = Text("", 28, 800)
         row.addWidget(self.title)
+        self.finance_lock_button = Button(
+            glyph="LockKeyhole", style="icon", color=MUTED, icon_size=20, height=38, hint="قفل کردن"
+        )
+        self.finance_lock_button.setFixedWidth(38)
+        self.finance_lock_button.clicked.connect(lambda _=False: self.toggle_finance_lock())
+        row.addWidget(self.finance_lock_button)
         row.addStretch()
         row.addWidget(Icon("CalendarDays", 19))
         self.date = Text("", 14, 510, "#A5A5AD")
@@ -377,6 +383,15 @@ class PadraWindow(QMainWindow):
     def set_finance_locked(self, locked):
         self._finance_locked = bool(locked)
 
+    def toggle_finance_lock(self):
+        if self._finance_locked:
+            if not self.unlock("accounts"):
+                return
+            self._finance_locked = False
+        else:
+            self._finance_locked = True
+        self.show_page()
+
     def unlock(self, section):
         dialog = AccessDialog(self, section, self.folder)
         result = dialog.exec()
@@ -421,6 +436,10 @@ class PadraWindow(QMainWindow):
         settings = self.page == "settings"
         title = NAV[self.page][0]
         self.title.setText(title)
+        self.finance_lock_button.setVisible(self.page == "finance")
+        lock_hint = "باز کردن قفل" if self._finance_locked else "قفل کردن"
+        self.finance_lock_button.setToolTip(lock_hint)
+        self.finance_lock_button.setAccessibleName(lock_hint)
         self.setWindowTitle(title + " | " + self.club["name"])
         self.sidebar.manager.setText(self.club["manager"])
         self.sidebar.department.caption.setText(SECTIONS[self.department])

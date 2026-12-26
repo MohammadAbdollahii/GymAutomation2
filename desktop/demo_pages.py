@@ -9,6 +9,7 @@ from club_logic import (
     DAY_MS,
     adjust_member as adjust_member_logic,
     absent_members,
+    create_member as create_member_logic,
     days_left,
     enter_member,
     financial_records,
@@ -72,9 +73,9 @@ def clear_layout(layout):
             clear_layout(child)
 
 
-def action(title, handler, *, primary=False, glyph=None, width=160):
+def action(title, handler, *, primary=False, glyph=None, width=160, height=44):
     button = Button(
-        title, glyph, "primary" if primary else "secondary", size=14, icon_size=18, weight=680, height=44
+        title, glyph, "primary" if primary else "secondary", size=14, icon_size=18, weight=680, height=height
     )
     button.setFixedWidth(width)
     button.clicked.connect(lambda: handler())
@@ -283,6 +284,23 @@ class DemoPage(QFrame):
 
     def members(self):
         reception = self.name == "reception"
+        if reception:
+            self.body.addWidget(Text(
+                "کد یا شماره کارت را وارد کنید؛ ورود و خروج با همان کد ثبت می‌شود.",
+                14, 500, MUTED, wrap=True,
+            ))
+            scan_row = box(horizontal=True, gap=10)
+            code_input = QLineEdit()
+            code_input.setAccessibleName("کد یا شماره کارت")
+            code_input.setPlaceholderText("مثلاً 11000")
+            code_input.setMaxLength(100)
+            scan_row.addWidget(code_input, 1)
+            scan_row.addWidget(action(
+                "ثبت تردد", lambda: self.scan_code(code_input.text()),
+                primary=True, glyph="IdCard", width=150,
+            ))
+            self.body.addLayout(scan_row)
+            code_input.returnPressed.connect(lambda: self.scan_code(code_input.text()))
         controls = box(horizontal=True)
         query = QLineEdit()
         query.setMaximumWidth(350)
@@ -292,13 +310,11 @@ class DemoPage(QFrame):
         if not reception:
             controls.addWidget(action("عضو جدید", self.edit_member, primary=True, glyph="Plus"))
         elif self.data["allowGuests"]:
-            controls.addWidget(action("اسکن کارت", self.scan, glyph="ScanLine"))
             controls.addWidget(action("پذیرش مهمان", self.guest, primary=True, glyph="Plus"))
         else:
-            controls.addWidget(action("اسکن کارت", self.scan, glyph="ScanLine"))
             controls.addWidget(action("تنظیمات پذیرش", lambda: self.host.navigate("settings", "guests")))
         self.body.addLayout(controls)
-        visits = [v for v in self.data["visits"] if not v["exit"]]
+        visits = [v for v in self.data["visits"] if not v.get("exit")]
         plans = {p["id"]: p["name"] for p in self.data["plans"]}
         timestamp = now()
         rows = []
@@ -331,7 +347,7 @@ class DemoPage(QFrame):
                 else:
                     edit = "غیرفعال"
             rows.append(
-                [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans[m["plan"]], status, edit]
+                [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans.get(m["plan"], "—"), status, edit]
             )
         grid = self.table(
             ["نام و نام خانوادگی", "شماره همراه", "کد عضویت / کارت", "پلن عضویت", "وضعیت", "عملیات"],
@@ -353,7 +369,7 @@ class DemoPage(QFrame):
         first_plan = self.data["plans"][0]
         initial_days = days_left(current, timestamp) if member else first_plan.get("days", 30)
         photo = m.get("photo", "")
-        editor = Editor(self, "ویرایش عضو" if member else "عضو جدید")
+        editor = Editor(self, "ویرایش عضو" if member else "عضو جدید", columns=2)
         editor.line("name", "نام و نام خانوادگی", m.get("name", ""))
         editor.line("phone", "شماره همراه", m.get("phone", ""), 11)
         editor.line("cardId", "کد عضویت / شماره کارت", m.get("cardId", ""), 100)
@@ -370,7 +386,14 @@ class DemoPage(QFrame):
             str(current.get("sessionsLeft", first_plan.get("sessions", 0)) if member else first_plan.get("sessions", 0)),
             4,
         )
-        editor.line("debt", "بدهی (تومان)", str(current.get("debt", 0) if member else 0), 12)
+        if member:
+            editor.line("debt", "بدهی (تومان)", str(current.get("debt", 0)), 12)
+        else:
+            editor.line("paid", "مبلغ پرداختی (تومان)", "0", 12)
+            editor.body.addWidget(Text(
+                "بدهی بر اساس قیمت پلن و مبلغ پرداختی محاسبه می‌شود و پرداخت در دفتر مالی ثبت می‌شود.",
+                13, 400, MUTED, wrap=True,
+            ))
         editor.flag("active", "عضویت فعال", m.get("active", True))
         photo_label = Text("عکس انتخاب شده" if photo else "بدون عکس", 13, 500, MUTED)
         editor.body.addWidget(photo_label)
@@ -401,8 +424,11 @@ class DemoPage(QFrame):
             photo = ""
             photo_label.setText("بدون عکس")
 
-        editor.body.addWidget(action("انتخاب عکس", choose_photo, width=150))
-        editor.body.addWidget(action("حذف عکس", remove_photo, width=150))
+        photo_actions = box(horizontal=True, gap=10)
+        photo_actions.addWidget(action("انتخاب عکس", choose_photo, width=150))
+        photo_actions.addWidget(action("حذف عکس", remove_photo, width=150))
+        photo_actions.addStretch()
+        editor.body.addLayout(photo_actions)
 
         def validate(changes):
             value = changes["phone"] = digits(changes["phone"])
@@ -420,10 +446,11 @@ class DemoPage(QFrame):
                 for other in self.data["members"]
             ):
                 return "این کد برای عضو دیگری ثبت شده است."
-            for key in ("sessionsLeft", "debt"):
+            money_fields = ("sessionsLeft", "debt") if member else ("sessionsLeft", "paid")
+            for key in money_fields:
                 number = digits(changes[key])
                 if not number.isdecimal():
-                    return "جلسه و بدهی باید اعداد صحیح و غیر منفی باشند."
+                    return "جلسه و مبلغ باید اعداد صحیح و غیر منفی باشند."
                 changes[key] = int(number)
             day_value = digits(changes["days"])
             unsigned_day = day_value[1:] if day_value.startswith("-") else day_value
@@ -475,13 +502,20 @@ class DemoPage(QFrame):
                 "active": changes["active"],
                 "expires": start_of_day(timestamp) + days * DAY_MS,
                 "sessionsLeft": changes["sessionsLeft"],
-                "debt": changes["debt"],
                 "isGuest": False,
             }
             if photo:
                 created["photo"] = photo
-            self.data["members"].insert(0, created)
-            self.host.commit("عضو جدید ثبت شد.")
+            try:
+                updated, _, payment = create_member_logic(self.data, created, changes["paid"], timestamp)
+            except ValueError as error:
+                self.host.notify(str(error))
+                return
+            self.data = updated
+            self.club[self.host.department] = updated
+            self.host.commit(
+                "عضو جدید و پرداخت ثبت شد." if payment else "عضو جدید ثبت شد."
+            )
 
     def member_actions(self, member):
         dialog = Dialog(self, member["name"])
@@ -656,6 +690,17 @@ class DemoPage(QFrame):
             return
         self.apply_scan_result(updated, {"message": "ورود مهمان ثبت شد."})
 
+    def scan_code(self, code):
+        if not normalize_card_id(code):
+            self.host.notify("کد کارت را وارد کنید.")
+            return
+        try:
+            updated, result = scan_card_logic(self.data, code, now())
+        except ValueError as error:
+            self.host.notify(str(error))
+            return
+        self.apply_scan_result(updated, result)
+
     def scan(self):
         editor = Editor(self, "اسکن کارت عضو")
         editor.line("code", "کد کارت", "", 100)
@@ -666,8 +711,7 @@ class DemoPage(QFrame):
 
         value = editor.get_values(validate, "ثبت")
         if value:
-            updated, result = scan_card_logic(self.data, value["code"], now())
-            self.apply_scan_result(updated, result)
+            self.scan_code(value["code"])
 
     def guest(self):
         editor = Editor(self, "پذیرش مهمان")
@@ -727,13 +771,7 @@ class DemoPage(QFrame):
 
     def finance(self):
         timestamp = now()
-        header = box(horizontal=True)
-        header.addStretch()
         locked = self.host.finance_locked()
-        toggle = Button("باز کردن قفل" if locked else "قفل کردن", height=40)
-        toggle.clicked.connect(lambda _=False: self.toggle_finance_lock())
-        header.addWidget(toggle)
-        self.body.addLayout(header)
         if locked:
             self.body.addWidget(Text("حساب قفل است. برای مشاهده و ثبت تراکنش، رمز حساب را وارد کنید.", 14, 500, MUTED))
         content = QWidget()
@@ -795,13 +833,7 @@ class DemoPage(QFrame):
         refresh()
 
     def toggle_finance_lock(self):
-        if self.host.finance_locked():
-            if not self.host.unlock("accounts"):
-                return
-            self.host.set_finance_locked(False)
-        else:
-            self.host.set_finance_locked(True)
-        self.host.show_page()
+        self.host.toggle_finance_lock()
 
     def manual_transaction(self):
         if self.host.finance_locked():
@@ -1084,8 +1116,6 @@ class DemoPage(QFrame):
 
             controls.addWidget(start_field)
             controls.addWidget(end_field)
-            controls.addWidget(action("نمایش", apply_range, primary=True, width=110))
-            controls.addWidget(action("همه", reset_range, width=90))
         else:
             today = QCheckBox("فقط امروز")
 
@@ -1099,6 +1129,17 @@ class DemoPage(QFrame):
         controls.addStretch()
         controls.addWidget(action("خروجی CSV", download, glyph="Download"))
         self.body.addLayout(controls)
+        if is_visits:
+            date_height = max(38, start_field.sizeHint().height(), end_field.sizeHint().height())
+            start_field.setFixedHeight(date_height)
+            end_field.setFixedHeight(date_height)
+            range_actions = box(horizontal=True, gap=10)
+            range_actions.addWidget(action(
+                "نمایش", apply_range, primary=True, width=110, height=date_height,
+            ))
+            range_actions.addWidget(action("همه", reset_range, width=90, height=date_height))
+            range_actions.addStretch()
+            self.body.addLayout(range_actions)
 
         def refresh():
             for i in range(len(rows)):

@@ -204,6 +204,51 @@ def _ensure_financial_arrays(branch: dict[str, Any]) -> None:
         branch["adjustments"] = copy.deepcopy(branch.get("legacyAdjustments", []))
 
 
+def create_member(
+    branch: dict[str, Any],
+    member: dict[str, Any],
+    paid: int,
+    now: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    """Create a regular member, calculate plan debt, and record the payment."""
+    now = int(time.time() * 1000) if now is None else now
+    if type(paid) is not int or not 0 <= paid <= MAX_SAFE_INTEGER:
+        raise ValueError("مبلغ پرداختی باید عدد صحیح و غیر منفی باشد")
+    plan = next((row for row in branch.get("plans", []) if row.get("id") == member.get("plan")), None)
+    if plan is None:
+        raise ValueError("پلن معتبر نیست.")
+    if member.get("isGuest", False):
+        raise ValueError("برای مهمان نباید عضویت عادی ثبت شود.")
+    code = normalize_card_id(member.get("cardId", ""))
+    if not code:
+        raise ValueError("کد عضویت یا شماره کارت را وارد کنید.")
+    if any(
+        not row.get("isGuest", False) and normalize_card_id(row.get("cardId", "")) == code
+        for row in branch.get("members", [])
+    ):
+        raise ValueError("این کد برای عضو دیگری ثبت شده است.")
+
+    updated = copy.deepcopy(branch)
+    _ensure_financial_arrays(updated)
+    created = copy.deepcopy(member)
+    created["cardId"] = code
+    created["isGuest"] = False
+    created["debt"] = max(0, int(plan.get("price", 0)) - paid)
+    updated["members"].insert(0, created)
+    payment = None
+    if paid:
+        payment = {
+            "id": next_id(updated["payments"]),
+            "member": created["id"],
+            "plan": plan.get("name", ""),
+            "amount": paid,
+            "discount": 0,
+            "time": now,
+        }
+        updated["payments"].append(payment)
+    return updated, created, payment
+
+
 def renew_member(
     branch: dict[str, Any],
     member_id: int,
