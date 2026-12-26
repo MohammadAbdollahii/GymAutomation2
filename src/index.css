@@ -152,7 +152,7 @@ h3 { font-size: 1.1rem; }
   gap: .8rem;
 }
 .account-picker .avatar { width: 2.65rem; height: 2.65rem; flex: none; position: relative; }
-.avatar img { border-radius: 50%; width: 100%; }
+.avatar img { border-radius: 50%; width: 100%; height: 100%; object-fit: cover; }
 .avatar::after {
   content: "";
   width: 12px;

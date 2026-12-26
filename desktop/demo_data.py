@@ -174,6 +174,10 @@ def read_club(path):
 
     for field in ("name", "phone", "manager", "address"):
         text(data[field])
+    if "managerPhoto" in data and (
+        not isinstance(data["managerPhoto"], str) or len(data["managerPhoto"]) > 2_000_000
+    ):
+        raise ValueError
     for key in ("men", "women"):
         b = data[key]
         if type(b["allowGuests"]) is not bool or not b["plans"]:

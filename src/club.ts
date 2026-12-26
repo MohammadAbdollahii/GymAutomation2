@@ -82,6 +82,7 @@ export type Branch = {
 
 export type Club = {
   manager: string;
+  managerPhoto?: string;
   name: string;
   phone: string;
   address: string;
@@ -412,6 +413,7 @@ export function readBackup(content: string): Club {
     women: normalizeBranch(data.women, now),
   };
   if (data.logo) club.logo = text(data.logo, "", 2_000_000);
+  if (data.managerPhoto) club.managerPhoto = text(data.managerPhoto, "", 2_000_000);
   return club;
 }
 
