@@ -34,7 +34,7 @@ from charts import BarChart, KpiGrid, LineChart
 from demo_data import date_text, fa, now, read_club, save_club, time_text
 from jalali import format_jalali, parse_jalali_date, start_of_jalali_month
 from jalali_date import JalaliDateField
-from demo_dialogs import Dialog, Editor, action_row, input_line
+from demo_dialogs import Dialog, Editor, MONEY_STEP, action_row, input_line
 from desktop_migration import MigrationError, migrate_desktop, validate_desktop_club
 from padra.security import SECTIONS
 from padra.ui import ALIGN, GOLD, MUTED, TEXT, Button, Text, box, divider, font, heading
@@ -161,7 +161,12 @@ class DemoPage(QFrame):
         check.setChecked(self.data["allowGuests"])
         self.body.addWidget(check, 0, ALIGN.AlignAbsolute | ALIGN.AlignRight)
         fee = input_line(
-            self.body, "هزینه هر جلسه مهمان (تومان)", self.data["fee"], 12, numeric=True
+            self.body,
+            "هزینه هر جلسه مهمان (تومان)",
+            self.data["fee"],
+            12,
+            numeric=True,
+            step=MONEY_STEP,
         )
         fee.setEnabled(check.isChecked())
         check.toggled.connect(fee.setEnabled)
@@ -171,6 +176,7 @@ class DemoPage(QFrame):
             self.data.get("debtLimit", DEFAULT_DEBT_LIMIT),
             12,
             numeric=True,
+            step=MONEY_STEP,
         )
         self.body.addWidget(Text(
             "تا این سقف بدهی، ورود مجاز است و بیشتر از آن رد می‌شود. مقدار صفر یعنی فقط اعضای بدون بدهی می‌توانند وارد شوند.",
@@ -443,16 +449,23 @@ class DemoPage(QFrame):
             numeric=True,
         )
         if member:
-            editor.line("debt", "بدهی (تومان)", str(current.get("debt", 0)), 12, numeric=True)
+            editor.line(
+                "debt", "بدهی (تومان)", str(current.get("debt", 0)), 12, numeric=True, step=MONEY_STEP
+            )
         else:
             initial_plan = next(
                 (plan for plan in self.data["plans"] if plan["id"] == first_plan["id"]),
                 first_plan,
             )
             editor.line(
-                "paid", "مبلغ پرداختی (تومان)", str(int(initial_plan.get("price", 0))), 12, numeric=True
+                "paid",
+                "مبلغ پرداختی (تومان)",
+                str(int(initial_plan.get("price", 0))),
+                12,
+                numeric=True,
+                step=MONEY_STEP,
             )
-            editor.line("discount", "تخفیف", "0", 12, numeric=True)
+            editor.line("discount", "تخفیف", "0", 12, numeric=True, step=MONEY_STEP)
             editor.options(
                 "unit", "واحد تخفیف", [("amount", "تومان"), ("percent", "درصد")], "amount"
             )
@@ -512,6 +525,9 @@ class DemoPage(QFrame):
                 update_payment_summary()
 
             def change_unit(*_):
+                editor.fields["discount"].set_step(
+                    MONEY_STEP if editor.fields["unit"].currentData() == "amount" else 1
+                )
                 editor.fields["discount"].setText("0")
                 discount_changed()
 
@@ -697,7 +713,7 @@ class DemoPage(QFrame):
         ]
         selected = current.get("plan") if any(plan[0] == current.get("plan") for plan in plans) else None
         editor.options("plan", "پلن", plans, selected)
-        editor.line("discount", "تخفیف", "0", 12, numeric=True)
+        editor.line("discount", "تخفیف", "0", 12, numeric=True, step=MONEY_STEP)
         editor.options("unit", "واحد تخفیف", [("amount", "تومان"), ("percent", "درصد")], "amount")
         initial_plan = next((plan for plan in self.data["plans"] if plan["id"] == selected), None)
         editor.line(
@@ -706,6 +722,7 @@ class DemoPage(QFrame):
             initial_plan["price"] if initial_plan else current["debt"],
             12,
             numeric=True,
+            step=MONEY_STEP,
         )
         summary = Text("", 13, 500, MUTED, wrap=True)
         editor.body.addWidget(summary)
@@ -756,6 +773,9 @@ class DemoPage(QFrame):
             update_summary()
 
         def change_unit(*_):
+            editor.fields["discount"].set_step(
+                MONEY_STEP if editor.fields["unit"].currentData() == "amount" else 1
+            )
             editor.fields["discount"].setText("0")
             discount_changed()
 
@@ -893,7 +913,7 @@ class DemoPage(QFrame):
     def guest(self):
         editor = Editor(self, "پذیرش مهمان")
         editor.body.addWidget(Text("نام مهمان: مهمان · بدون کد کارت", 14, 500, MUTED))
-        editor.line("amount", "مبلغ دریافتی (تومان)", self.data["fee"], 12, numeric=True)
+        editor.line("amount", "مبلغ دریافتی (تومان)", self.data["fee"], 12, numeric=True, step=MONEY_STEP)
 
         def validate(changes):
             if not changes["amount"].isdecimal():
@@ -926,7 +946,7 @@ class DemoPage(QFrame):
         editor.line("name", "نام پلن", p.get("name", ""))
         editor.line("days", "مدت اعتبار (روز)", p.get("days", 30), 4, numeric=True)
         editor.line("sessions", "تعداد جلسه", p.get("sessions", 16), 4, numeric=True)
-        editor.line("price", "مبلغ (تومان)", p.get("price", ""), 12, numeric=True)
+        editor.line("price", "مبلغ (تومان)", p.get("price", ""), 12, numeric=True, step=MONEY_STEP)
         editor.flag("active", "پلن فعال", p.get("active", True))
 
         def validate(changes):
@@ -1018,7 +1038,7 @@ class DemoPage(QFrame):
             return
         editor = Editor(self, "ثبت درآمد یا هزینه")
         editor.line("label", "شرح", "", 12)
-        editor.line("amount", "مبلغ (تومان)", "", 12, numeric=True)
+        editor.line("amount", "مبلغ (تومان)", "", 12, numeric=True, step=MONEY_STEP)
         editor.options("kind", "نوع", [("income", "درآمد"), ("expense", "هزینه")], "income")
 
         def validate(changes):

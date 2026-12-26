@@ -8,11 +8,15 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QGridLayout, QLineEdit, QToolButton, QWidget
 
 
+MONEY_STEP = 50_000
+
+
 class NumericLineEdit(QLineEdit):
     """A line edit with spin buttons, mouse-wheel and arrow-key stepping."""
 
-    def __init__(self, value="", limit=70, *, signed=False):
+    def __init__(self, value="", limit=70, *, signed=False, step=1):
         super().__init__()
+        self.step = max(1, int(step))
         # Keep the original QLineEdit length limit, including room for a sign when needed.
         self._maximum = min(2**53 - 1, 10**max(1, limit) - 1)
         negative_digits = max(0, limit - 1)
@@ -23,7 +27,7 @@ class NumericLineEdit(QLineEdit):
         self.setTextMargins(0, 0, 28, 0)
         self.up_button = QToolButton(self)
         self.down_button = QToolButton(self)
-        for button, label, glyph, step in (
+        for button, label, glyph, direction in (
             (self.up_button, "افزایش مقدار", "▲", 1),
             (self.down_button, "کاهش مقدار", "▼", -1),
         ):
@@ -38,7 +42,9 @@ class NumericLineEdit(QLineEdit):
                 "QToolButton { background: transparent; border: none; color: #A5A5AD; padding: 0; }"
                 "QToolButton:hover { color: #D6A629; }"
             )
-            button.clicked.connect(lambda _=False, amount=step: self.step_by(amount))
+            button.clicked.connect(
+                lambda _=False, direction=direction: self.step_by(direction * self.step)
+            )
         self._place_buttons()
 
     def _place_buttons(self):
@@ -71,6 +77,9 @@ class NumericLineEdit(QLineEdit):
             self.up_button.setEnabled(enabled)
             self.down_button.setEnabled(enabled)
 
+    def set_step(self, step):
+        self.step = max(1, int(step))
+
     def step_by(self, amount):
         if self.isReadOnly() or not self.isEnabled():
             return
@@ -90,23 +99,23 @@ class NumericLineEdit(QLineEdit):
         if delta == 0:
             event.ignore()
             return
-        self.step_by(1 if delta > 0 else -1)
+        self.step_by(self.step if delta > 0 else -self.step)
         event.accept()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Up:
-            self.step_by(1)
+            self.step_by(self.step)
             event.accept()
             return
         if event.key() == Qt.Key.Key_Down:
-            self.step_by(-1)
+            self.step_by(-self.step)
             event.accept()
             return
         super().keyPressEvent(event)
 
 
-def input_line(layout, label, value="", limit=70, *, numeric=False, signed=False):
-    field = NumericLineEdit(value, limit, signed=signed) if numeric else QLineEdit()
+def input_line(layout, label, value="", limit=70, *, numeric=False, signed=False, step=1):
+    field = NumericLineEdit(value, limit, signed=signed, step=step) if numeric else QLineEdit()
     field.setAccessibleName(label)
     if not numeric:
         field.setMaxLength(limit)
@@ -218,13 +227,13 @@ class Editor(Dialog):
             self.grid_column = 0
             self.grid_row += 1
 
-    def line(self, key, label, initial="", limit=70, *, numeric=False, signed=False):
+    def line(self, key, label, initial="", limit=70, *, numeric=False, signed=False, step=1):
         if self.grid is None:
             self.fields[key] = input_line(
-                self.body, label, initial, limit, numeric=numeric, signed=signed
+                self.body, label, initial, limit, numeric=numeric, signed=signed, step=step
             )
             return
-        field = NumericLineEdit(initial, limit, signed=signed) if numeric else QLineEdit()
+        field = NumericLineEdit(initial, limit, signed=signed, step=step) if numeric else QLineEdit()
         field.setAccessibleName(label)
         if not numeric:
             field.setMaxLength(limit)
