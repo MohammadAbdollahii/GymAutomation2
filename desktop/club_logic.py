@@ -137,8 +137,8 @@ def enter_member(
         }
         updated.setdefault("visits", []).insert(0, visit)
         return updated, _scan_result("denied", reason, member, visit)
-    if not entered_today(updated, member_id, now):
-        member["sessionsLeft"] = max(0, int(member.get("sessionsLeft", 0)) - 1)
+    # Every accepted entry consumes one session; checkout never consumes another.
+    member["sessionsLeft"] = max(0, int(member.get("sessionsLeft", 0)) - 1)
     visit = {
         "id": next_id(updated["visits"]), "member": member_id, "name": member.get("name", ""),
         "enter": now, "exit": None, "cardId": member.get("cardId", ""),

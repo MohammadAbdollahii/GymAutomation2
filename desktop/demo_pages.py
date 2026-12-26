@@ -407,13 +407,19 @@ class DemoPage(QFrame):
                     edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]))
             else:
                 status = colored_status(status_key)
-            rows.append(
-                [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans.get(m["plan"], "—"), status, edit]
-            )
-        grid = self.table(
-            ["نام و نام خانوادگی", "شماره همراه", "کد عضویت / کارت", "پلن عضویت", "وضعیت", "عملیات"],
-            rows,
-        )
+            row = [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans.get(m["plan"], "—")]
+            if not reception:
+                row.extend([
+                    fa(normalized.get("sessionsLeft", 0)),
+                    fa(max(0, days_left(normalized, timestamp))),
+                ])
+            row.extend([status, edit])
+            rows.append(row)
+        columns = ["نام و نام خانوادگی", "شماره همراه", "کد عضویت / کارت", "پلن عضویت"]
+        if not reception:
+            columns.extend(["جلسه باقی‌مانده", "روز باقی‌مانده"])
+        columns.extend(["وضعیت", "عملیات"])
+        grid = self.table(columns, rows)
 
         def filter_rows(value):
             term = digits(value.strip()).lower()

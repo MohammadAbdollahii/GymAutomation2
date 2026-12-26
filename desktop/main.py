@@ -2,6 +2,7 @@
 
 import base64
 import sys
+from datetime import date
 from pathlib import Path
 
 from club_db import ClubStoreError, read_club_db, save_club_db
@@ -244,6 +245,7 @@ class PadraWindow(QMainWindow):
             )
         self.access = DemoAccess(self.folder)
         self._finance_locked = True
+        self._clock_day = date.today()
         self.department, self.page, self.tab = "men", "settings", "security"
         self.dynamic = None
         self._setup()
@@ -310,7 +312,7 @@ class PadraWindow(QMainWindow):
         self.date = Text("", 14, 510, "#A5A5AD")
         self.show_date()
         self.clock = QTimer(self, interval=60_000)
-        self.clock.timeout.connect(self.show_date)
+        self.clock.timeout.connect(self.refresh_clock)
         self.clock.start()
         row.addWidget(self.date)
         row.addSpacing(10)
@@ -355,6 +357,15 @@ class PadraWindow(QMainWindow):
     def show_date(self):
         value = LOCALE.toString(QDate.currentDate(), LOCALE.FormatType.LongFormat, CALENDAR)
         self.date.setText(value.replace(" ", "، ", 1))
+
+    def refresh_clock(self):
+        self.show_date()
+        today = date.today()
+        if today == self._clock_day:
+            return
+        self._clock_day = today
+        if self.page == "members":
+            self.show_page()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

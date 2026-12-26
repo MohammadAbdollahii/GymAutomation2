@@ -35,7 +35,7 @@ export function enteredToday(branch: Branch, memberId: number, now = Date.now())
 export function entryDenialReason(member: Member, branch: Branch, now = Date.now()): string | null {
   if (!member.active) return "کارت غیرفعال شده است";
   if (startOfDay(member.expires) < startOfDay(now)) return "عضویت منقضی شده است";
-  if (member.sessionsLeft <= 0 && !enteredToday(branch, member.id, now)) return "جلسه‌های پلن تمام شده است";
+  if (member.sessionsLeft <= 0) return "جلسه‌های پلن تمام شده است";
   if (member.debt > branch.debtLimit) return "بدهی بیشتر از سقف مجاز است";
   return null;
 }
@@ -52,10 +52,12 @@ export function insideMembers(branch: Branch, now = Date.now()): { member: Membe
     if (visit.kind !== "in") continue;
     const member = branch.members.find((row) => row.id === memberId);
     if (!member) continue;
-    const inWindow = member.isGuest
-      ? startOfDay(visit.at) === startOfDay(now) && visit.at >= now - branch.guestHours * HOUR
-      : startOfDay(visit.at) === startOfDay(now);
-    if (inWindow) result.push({ member, visit });
+    if (member.isGuest) {
+      const inWindow = startOfDay(visit.at) === startOfDay(now) && visit.at >= now - branch.guestHours * HOUR;
+      if (!inWindow) continue;
+    }
+    // Regular members stay inside until an explicit checkout, even across midnight.
+    result.push({ member, visit });
   }
   return result.sort((a, b) => b.visit.at - a.visit.at);
 }
@@ -103,8 +105,8 @@ export function scanCard(branch: Branch, code: string, now = Date.now()): ScanRe
     const visit = addVisit(branch, "denied", member, now);
     return { branch: { ...branch, visits: [...branch.visits, visit] }, state: "denied", message: reason, member, visit };
   }
-  const firstEntry = !enteredToday(branch, member.id, now);
-  const updated = { ...member, sessionsLeft: firstEntry ? Math.max(0, member.sessionsLeft - 1) : member.sessionsLeft };
+  // Each accepted entry consumes one session; checkout never consumes another.
+  const updated = { ...member, sessionsLeft: Math.max(0, member.sessionsLeft - 1) };
   const visit = addVisit(branch, "in", updated, now);
   return {
     branch: { ...branch, members: branch.members.map((row) => (row.id === updated.id ? updated : row)), visits: [...branch.visits, visit] },
