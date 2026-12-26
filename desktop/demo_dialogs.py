@@ -5,14 +5,112 @@ from padra.security import SECTIONS
 from padra.ui import ERROR, GOLD, MUTED, Button, SecretField, Text, box, divider, theme
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QGridLayout, QLineEdit, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QGridLayout, QLineEdit, QToolButton, QWidget
 
 
-def input_line(layout, label, value="", limit=70):
-    field = QLineEdit()
+class NumericLineEdit(QLineEdit):
+    """A line edit with spin buttons, mouse-wheel and arrow-key stepping."""
+
+    def __init__(self, value="", limit=70, *, signed=False):
+        super().__init__()
+        # Keep the original QLineEdit length limit, including room for a sign when needed.
+        self._maximum = min(2**53 - 1, 10**max(1, limit) - 1)
+        negative_digits = max(0, limit - 1)
+        negative_maximum = min(self._maximum, 10**negative_digits - 1) if negative_digits else 0
+        self._minimum = -negative_maximum if signed else 0
+        self.setMaxLength(limit)
+        self.setText(str(value))
+        self.setTextMargins(0, 0, 28, 0)
+        self.up_button = QToolButton(self)
+        self.down_button = QToolButton(self)
+        for button, label, glyph, step in (
+            (self.up_button, "افزایش مقدار", "▲", 1),
+            (self.down_button, "کاهش مقدار", "▼", -1),
+        ):
+            button.setText(glyph)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.setFixedSize(20, 16)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setAutoRaise(True)
+            button.setStyleSheet(
+                "QToolButton { background: transparent; border: none; color: #A5A5AD; padding: 0; }"
+                "QToolButton:hover { color: #D6A629; }"
+            )
+            button.clicked.connect(lambda _=False, amount=step: self.step_by(amount))
+        self._place_buttons()
+
+    def _place_buttons(self):
+        if not hasattr(self, "up_button") or not hasattr(self, "down_button"):
+            return
+        # Keep both arrows inside the field, including when it is shorter than the theme default.
+        button_height = max(2, min(16, (self.height() - 4) // 2))
+        gap = max(0, (self.height() - 4 - 2 * button_height) // 2)
+        y = max(0, (self.height() - (2 * button_height + gap)) // 2)
+        x = max(0, self.width() - 22)
+        for button in (self.up_button, self.down_button):
+            button.setFixedSize(20, button_height)
+            button.move(x, y)
+        self.down_button.move(x, y + button_height + gap)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_buttons()
+
+    def setEnabled(self, enabled):
+        super().setEnabled(enabled)
+        if hasattr(self, "up_button") and hasattr(self, "down_button"):
+            self.up_button.setEnabled(enabled and not self.isReadOnly())
+            self.down_button.setEnabled(enabled and not self.isReadOnly())
+
+    def setReadOnly(self, readonly):
+        super().setReadOnly(readonly)
+        if hasattr(self, "up_button") and hasattr(self, "down_button"):
+            enabled = self.isEnabled() and not readonly
+            self.up_button.setEnabled(enabled)
+            self.down_button.setEnabled(enabled)
+
+    def step_by(self, amount):
+        if self.isReadOnly() or not self.isEnabled():
+            return
+        text = "".join(str(int(char)) if char.isdecimal() else char for char in self.text())
+        try:
+            current = int(text)
+        except ValueError:
+            current = 0
+        value = current + amount
+        self.setText(str(max(self._minimum, min(self._maximum, value))))
+
+    def wheelEvent(self, event):
+        if self.isReadOnly() or not self.isEnabled():
+            event.ignore()
+            return
+        delta = event.angleDelta().y()
+        if delta == 0:
+            event.ignore()
+            return
+        self.step_by(1 if delta > 0 else -1)
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Up:
+            self.step_by(1)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Down:
+            self.step_by(-1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+def input_line(layout, label, value="", limit=70, *, numeric=False, signed=False):
+    field = NumericLineEdit(value, limit, signed=signed) if numeric else QLineEdit()
     field.setAccessibleName(label)
-    field.setMaxLength(limit)
-    field.setText(str(value))
+    if not numeric:
+        field.setMaxLength(limit)
+        field.setText(str(value))
     stack = box(gap=6)
     stack.addWidget(Text(label, 14, 580))
     stack.addWidget(field)
@@ -120,14 +218,17 @@ class Editor(Dialog):
             self.grid_column = 0
             self.grid_row += 1
 
-    def line(self, key, label, initial="", limit=70):
+    def line(self, key, label, initial="", limit=70, *, numeric=False, signed=False):
         if self.grid is None:
-            self.fields[key] = input_line(self.body, label, initial, limit)
+            self.fields[key] = input_line(
+                self.body, label, initial, limit, numeric=numeric, signed=signed
+            )
             return
-        field = QLineEdit()
+        field = NumericLineEdit(initial, limit, signed=signed) if numeric else QLineEdit()
         field.setAccessibleName(label)
-        field.setMaxLength(limit)
-        field.setText(str(initial))
+        if not numeric:
+            field.setMaxLength(limit)
+            field.setText(str(initial))
         self._grid_field(key, label, field)
 
     def options(self, key, label, items, selected=None):
