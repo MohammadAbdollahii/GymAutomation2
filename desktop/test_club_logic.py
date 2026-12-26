@@ -64,6 +64,30 @@ class ClubLogicTests(unittest.TestCase):
         self.assertEqual(payment["amount"], 1000)
         self.assertEqual(updated["members"][0]["debt"], 1500)
 
+    def test_new_member_discount_reduces_debt_and_is_recorded(self):
+        branch = make_branch()
+        created = {
+            "id": 2, "name": "رضا", "phone": "09121111111", "cardId": "1002", "plan": 1,
+            "active": True, "expires": NOW + 30 * logic.DAY_MS, "sessionsLeft": 16, "isGuest": False,
+        }
+        updated, member, payment = logic.create_member(branch, created, 800, NOW, discount=100)
+        self.assertEqual(member["debt"], 100)
+        self.assertEqual(payment["amount"], 800)
+        self.assertEqual(payment["discount"], 100)
+        self.assertEqual(updated["members"][0]["debt"], 100)
+
+        fully_discounted, member, payment = logic.create_member(
+            branch, created, 0, NOW, discount=1000
+        )
+        self.assertEqual(member["debt"], 0)
+        self.assertEqual(payment["amount"], 0)
+        self.assertEqual(payment["discount"], 1000)
+        self.assertEqual(fully_discounted["members"][0]["debt"], 0)
+
+    def test_discount_amount_supports_percent_and_caps_at_price(self):
+        self.assertEqual(logic.calculate_discount_amount(2000, 10, "percent"), 200)
+        self.assertEqual(logic.calculate_discount_amount(2000, 3000, "amount"), 2000)
+
     def test_zero_payment_creates_member_without_ledger_row(self):
         branch = make_branch()
         created = {
@@ -141,6 +165,30 @@ class ClubLogicTests(unittest.TestCase):
         self.assertEqual(result["state"], "out")
         self.assertIsNotNone(checked_out["visits"][0]["exit"])
         self.assertEqual(checked_out["members"][0]["sessionsLeft"], 4)
+
+    def test_zero_sessions_cannot_reenter_after_a_visit_today(self):
+        branch = make_branch()
+        branch["members"][0]["sessionsLeft"] = 0
+        branch["visits"] = [{
+            "id": 1, "member": 1, "name": "علی", "enter": NOW - 1000,
+            "exit": NOW - 500, "kind": "in",
+        }]
+        updated, result = logic.enter_member(branch, 1, NOW)
+        self.assertEqual(result["state"], "denied")
+        self.assertEqual(result["message"], "جلسه‌های پلن تمام شده است")
+        self.assertEqual(updated["visits"][0]["kind"], "denied")
+        self.assertEqual(updated["members"][0]["sessionsLeft"], 0)
+
+    def test_zero_sessions_member_can_check_out_an_open_visit(self):
+        branch = make_branch()
+        branch["members"][0]["sessionsLeft"] = 0
+        branch["visits"] = [{
+            "id": 1, "member": 1, "name": "علی", "enter": NOW - 1000,
+            "exit": None, "kind": "in",
+        }]
+        updated, result = logic.enter_member(branch, 1, NOW)
+        self.assertEqual(result["state"], "out")
+        self.assertIsNotNone(updated["visits"][0]["exit"])
 
     def test_debt_limit_allows_equal_and_denies_entry_above_it(self):
         branch = make_branch()

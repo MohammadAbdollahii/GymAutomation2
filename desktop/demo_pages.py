@@ -11,6 +11,7 @@ from club_logic import (
     MAX_SAFE_INTEGER,
     adjust_member as adjust_member_logic,
     absent_members,
+    calculate_discount_amount,
     calculate_remaining_debt,
     create_member as create_member_logic,
     days_left,
@@ -364,10 +365,12 @@ class DemoPage(QFrame):
                 status = "حاضر از " + time_text(visit["enter"]) if visit else "خارج از باشگاه"
                 if visit:
                     edit = ("ثبت خروج", lambda v=visit: self.exit(v))
-                elif normalized.get("active", True):
-                    edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]))
-                else:
+                elif not normalized.get("active", True):
                     edit = "غیرفعال"
+                elif normalized.get("sessionsLeft", 0) <= 0:
+                    edit = "بدون جلسه"
+                else:
+                    edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]))
             rows.append(
                 [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans.get(m["plan"], "—"), status, edit]
             )
@@ -416,10 +419,16 @@ class DemoPage(QFrame):
                 first_plan,
             )
             editor.line("paid", "مبلغ پرداختی (تومان)", str(int(initial_plan.get("price", 0))), 12)
+            editor.line("discount", "تخفیف", "0", 12)
+            editor.options(
+                "unit", "واحد تخفیف", [("amount", "تومان"), ("percent", "درصد")], "amount"
+            )
+            editor.fields["days"].setReadOnly(True)
+            editor.fields["sessionsLeft"].setReadOnly(True)
             payment_summary = Text("", 13, 500, MUTED, wrap=True)
             editor.body.addWidget(payment_summary)
             editor.body.addWidget(Text(
-                "با تغییر پلن یا مبلغ پرداختی، بدهی باقی‌مانده محاسبه می‌شود و پرداخت در دفتر مالی ثبت می‌شود.",
+                "روز و جلسه از پلن انتخابی گرفته می‌شود. با تغییر پلن یا تخفیف، مبلغ پرداختی به‌روز می‌شود و بدهی باقی‌مانده محاسبه می‌شود.",
                 13, 400, MUTED, wrap=True,
             ))
 
@@ -432,25 +441,50 @@ class DemoPage(QFrame):
                     None,
                 )
 
+            def discount_value(plan):
+                value_text = digits(editor.fields["discount"].text())
+                value = int(value_text) if value_text.isdecimal() else 0
+                price = int(plan.get("price", 0)) if plan else 0
+                return calculate_discount_amount(
+                    price, value, editor.fields["unit"].currentData()
+                )
+
             def update_payment_summary(*_):
                 plan = selected_plan()
                 price = int(plan.get("price", 0)) if plan else 0
+                discount = discount_value(plan)
                 paid_text = digits(editor.fields["paid"].text())
                 paid_value = int(paid_text) if paid_text.isdecimal() else 0
-                debt = calculate_remaining_debt(price, paid_value)
+                debt = calculate_remaining_debt(price, paid_value, discount=discount)
                 payment_summary.setText(
                     f"قیمت پلن: {fa(price)} تومان\n"
+                    f"تخفیف: {fa(discount)} تومان\n"
                     f"مبلغ پرداختی: {fa(paid_value)} تومان\n"
                     f"بدهی بعد از ثبت: {fa(debt)} تومان"
                 )
 
+            def discount_changed(*_):
+                plan = selected_plan()
+                price = int(plan.get("price", 0)) if plan else 0
+                editor.fields["paid"].setText(str(price - discount_value(plan)))
+                update_payment_summary()
+
             def change_plan(*_):
                 plan = selected_plan()
+                editor.fields["discount"].setText("0")
                 if plan is not None:
+                    editor.fields["days"].setText(str(int(plan.get("days", 0))))
+                    editor.fields["sessionsLeft"].setText(str(int(plan.get("sessions", 0))))
                     editor.fields["paid"].setText(str(int(plan.get("price", 0))))
                 update_payment_summary()
 
+            def change_unit(*_):
+                editor.fields["discount"].setText("0")
+                discount_changed()
+
             editor.fields["plan"].currentIndexChanged.connect(change_plan)
+            editor.fields["unit"].currentIndexChanged.connect(change_unit)
+            editor.fields["discount"].textChanged.connect(discount_changed)
             editor.fields["paid"].textChanged.connect(update_payment_summary)
             update_payment_summary()
         editor.flag("active", "عضویت فعال", m.get("active", True))
@@ -505,7 +539,7 @@ class DemoPage(QFrame):
                 for other in self.data["members"]
             ):
                 return "این کد برای عضو دیگری ثبت شده است."
-            money_fields = ("sessionsLeft", "debt") if member else ("sessionsLeft", "paid")
+            money_fields = ("sessionsLeft", "debt") if member else ("sessionsLeft", "paid", "discount")
             for key in money_fields:
                 number = digits(changes[key])
                 if not number.isdecimal():
@@ -518,6 +552,20 @@ class DemoPage(QFrame):
             changes["days"] = int(day_value)
             if changes["days"] < 0 and changes["days"] != initial_days:
                 return "روز باقی‌مانده نمی‌تواند منفی باشد."
+            if not member:
+                plan = next(
+                    (row for row in self.data["plans"] if row["id"] == changes["plan"]),
+                    None,
+                )
+                if plan is None:
+                    return "پلن معتبر نیست."
+                changes["days"] = int(plan.get("days", 0))
+                changes["sessionsLeft"] = int(plan.get("sessions", 0))
+                if changes["unit"] == "percent" and changes["discount"] > 100:
+                    return "تخفیف درصدی نمی‌تواند بیشتر از ۱۰۰ باشد."
+                changes["discountAmount"] = calculate_discount_amount(
+                    int(plan.get("price", 0)), changes["discount"], changes["unit"]
+                )
 
         changes = editor.get_values(validate)
         if not changes:
@@ -566,7 +614,9 @@ class DemoPage(QFrame):
             if photo:
                 created["photo"] = photo
             try:
-                updated, _, payment = create_member_logic(self.data, created, changes["paid"], timestamp)
+                updated, _, payment = create_member_logic(
+                    self.data, created, changes["paid"], timestamp, discount=changes["discountAmount"]
+                )
             except ValueError as error:
                 self.host.notify(str(error))
                 return
@@ -630,38 +680,52 @@ class DemoPage(QFrame):
                 None,
             )
 
+        def discount_amount_for(plan):
+            discount_text = digits(editor.fields["discount"].text())
+            discount_value = int(discount_text) if discount_text.isdecimal() else 0
+            price = int(plan.get("price", 0)) if plan else 0
+            return calculate_discount_amount(
+                price, discount_value, editor.fields["unit"].currentData()
+            )
+
         def update_summary(*_):
             plan = selected_plan()
             price = int(plan.get("price", 0)) if plan else 0
-            discount_text = digits(editor.fields["discount"].text())
             paid_text = digits(editor.fields["paid"].text())
-            discount_value = int(discount_text) if discount_text.isdecimal() else 0
             paid_value = int(paid_text) if paid_text.isdecimal() else 0
-            if editor.fields["unit"].currentData() == "percent":
-                discount_amount = min(price, int(price * discount_value / 100 + 0.5))
-            else:
-                discount_amount = min(price, discount_value)
+            discount_amount = discount_amount_for(plan)
             debt_after = calculate_remaining_debt(
                 price, paid_value, prior_debt=current.get("debt", 0), discount=discount_amount
             )
             summary.setText(
                 f"قیمت پلن: {fa(price)} تومان\n"
-                f"مبلغ پرداختی: {fa(paid_value)} تومان\n"
                 f"تخفیف: {fa(discount_amount)} تومان\n"
+                f"مبلغ پرداختی: {fa(paid_value)} تومان\n"
                 f"بدهی بعد از ثبت: {fa(debt_after)} تومان"
             )
 
-        def change_plan(*_):
+        def discount_changed(*_):
             plan = selected_plan()
+            price = int(plan.get("price", 0)) if plan else 0
+            paid_value = price - discount_amount_for(plan) if plan else current.get("debt", 0)
+            editor.fields["paid"].setText(str(paid_value))
+            update_summary()
+
+        def change_plan(*_):
             editor.fields["discount"].setText("0")
+            plan = selected_plan()
             editor.fields["paid"].setText(
                 str(int(plan.get("price", 0)) if plan else current.get("debt", 0))
             )
             update_summary()
 
+        def change_unit(*_):
+            editor.fields["discount"].setText("0")
+            discount_changed()
+
         editor.fields["plan"].currentIndexChanged.connect(change_plan)
-        editor.fields["unit"].currentIndexChanged.connect(update_summary)
-        editor.fields["discount"].textChanged.connect(update_summary)
+        editor.fields["unit"].currentIndexChanged.connect(change_unit)
+        editor.fields["discount"].textChanged.connect(discount_changed)
         editor.fields["paid"].textChanged.connect(update_summary)
         update_summary()
 
@@ -674,12 +738,10 @@ class DemoPage(QFrame):
             if changes["unit"] == "percent" and changes["discount"] > 100:
                 return "تخفیف درصدی نمی‌تواند بیشتر از ۱۰۰ باشد."
             plan = next((row for row in self.data["plans"] if row["id"] == changes["plan"]), None)
-            price = plan.get("price", 0) if plan else 0
-            if changes["unit"] == "percent":
-                changes["discountAmount"] = int(price * changes["discount"] / 100 + 0.5)
-            else:
-                changes["discountAmount"] = changes["discount"]
-            changes["discountAmount"] = min(price, changes["discountAmount"])
+            price = int(plan.get("price", 0)) if plan else 0
+            changes["discountAmount"] = calculate_discount_amount(
+                price, changes["discount"], changes["unit"]
+            )
 
         value = editor.get_values(validate, "ثبت پرداخت")
         if not value:

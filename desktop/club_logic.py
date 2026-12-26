@@ -95,7 +95,7 @@ def entry_denial_reason(member: dict[str, Any], branch: dict[str, Any], now: int
         return "کارت غیرفعال شده است"
     if start_of_day(member.get("expires", 0)) < start_of_day(now):
         return "عضویت منقضی شده است"
-    if member.get("sessionsLeft", 0) <= 0 and not entered_today(branch, member["id"], now):
+    if member.get("sessionsLeft", 0) <= 0:
         return "جلسه‌های پلن تمام شده است"
     if member.get("debt", 0) > branch.get("debtLimit", DEFAULT_DEBT_LIMIT):
         return "بدهی بیشتر از سقف مجاز است"
@@ -205,6 +205,15 @@ def _ensure_financial_arrays(branch: dict[str, Any]) -> None:
         branch["adjustments"] = copy.deepcopy(branch.get("legacyAdjustments", []))
 
 
+def calculate_discount_amount(price: int, value: int, unit: str = "amount") -> int:
+    """Return a non-negative discount capped at the plan price."""
+    price = int(price)
+    value = int(value)
+    if unit == "percent":
+        value = int(price * value / 100 + 0.5)
+    return max(0, min(price, value))
+
+
 def calculate_remaining_debt(
     price: int,
     paid: int,
@@ -221,11 +230,14 @@ def create_member(
     member: dict[str, Any],
     paid: int,
     now: int | None = None,
+    discount: int = 0,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
     """Create a regular member, calculate plan debt, and record the payment."""
     now = int(time.time() * 1000) if now is None else now
     if type(paid) is not int or not 0 <= paid <= MAX_SAFE_INTEGER:
         raise ValueError("مبلغ پرداختی باید عدد صحیح و غیر منفی باشد")
+    if type(discount) is not int or not 0 <= discount <= MAX_SAFE_INTEGER:
+        raise ValueError("تخفیف باید عدد صحیح و غیر منفی باشد")
     plan = next((row for row in branch.get("plans", []) if row.get("id") == member.get("plan")), None)
     if plan is None:
         raise ValueError("پلن معتبر نیست.")
@@ -245,16 +257,18 @@ def create_member(
     created = copy.deepcopy(member)
     created["cardId"] = code
     created["isGuest"] = False
-    created["debt"] = calculate_remaining_debt(int(plan.get("price", 0)), paid)
+    price = int(plan.get("price", 0))
+    actual_discount = calculate_discount_amount(price, discount)
+    created["debt"] = calculate_remaining_debt(price, paid, discount=actual_discount)
     updated["members"].insert(0, created)
     payment = None
-    if paid:
+    if paid or actual_discount:
         payment = {
             "id": next_id(updated["payments"]),
             "member": created["id"],
             "plan": plan.get("name", ""),
             "amount": paid,
-            "discount": 0,
+            "discount": actual_discount,
             "time": now,
         }
         updated["payments"].append(payment)
@@ -289,7 +303,7 @@ def renew_member(
     _ensure_financial_arrays(updated)
     current = normalize_member(member, updated, now)
     price = int(plan.get("price", 0)) if plan else 0
-    actual_discount = min(discount, price)
+    actual_discount = calculate_discount_amount(price, discount)
     current["debt"] = calculate_remaining_debt(
         price, paid, prior_debt=int(current.get("debt", 0)), discount=actual_discount
     )
