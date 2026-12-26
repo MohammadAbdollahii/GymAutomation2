@@ -5,6 +5,7 @@ from pathlib import Path
 
 from demo_data import date_text, fa, now, read_club, save_club, time_text
 from demo_dialogs import Dialog, Editor, action_row, input_line
+from desktop_migration import MigrationError, migrate_desktop
 from padra.security import SECTIONS
 from padra.ui import ALIGN, GOLD, MUTED, Button, Text, box, divider, font, heading
 from PySide6.QtWidgets import (
@@ -106,6 +107,7 @@ class DemoPage(QFrame):
         for label, title, handler, glyph in (
             ("تهیه نسخه پشتیبان", "دریافت فایل", self.export, "Download"),
             ("بازیابی اطلاعات", "انتخاب فایل", self.restore, "Upload"),
+            ("وارد کردن gym.db قدیمی", "انتخاب دیتابیس", self.import_legacy, "Database"),
         ):
             self.body.addWidget(divider())
             row = box(horizontal=True)
@@ -140,6 +142,41 @@ class DemoPage(QFrame):
         if confirm.exec():
             self.host.club = data
             self.host.commit("اطلاعات بازیابی شد.")
+        confirm.deleteLater()
+
+    def import_legacy(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "انتخاب gym.db قدیمی", "", "SQLite (*.db *.sqlite *.sqlite3)"
+        )
+        if not path:
+            return
+        try:
+            result = migrate_desktop(Path(path), self.host.club)
+        except (MigrationError, OSError, ValueError, KeyError, TypeError) as error:
+            self.host.notify(f"وارد کردن gym.db ممکن نبود: {error}")
+            return
+
+        confirm = Dialog(self, "وارد کردن اطلاعات مردان")
+        confirm.body.addWidget(
+            Text(
+                f"{result['members']} عضو و {result['guests']} مهمان از gym.db خوانده شد. "
+                "بخش مردان جایگزین می‌شود؛ بخش بانوان تغییر نمی‌کند. "
+                "قبل از جایگزینی نسخهٔ پشتیبان ذخیره می‌شود.",
+                wrap=True,
+            )
+        )
+        if result["warnings"]:
+            confirm.body.addWidget(Text("هشدارها: " + " ".join(result["warnings"]), wrap=True))
+        action_row(confirm.body, confirm.accept, confirm.reject, "وارد کردن")
+        if confirm.exec():
+            backup = self.host.folder / f"club-before-gym-import-{now()}.json"
+            try:
+                save_club(backup, self.host.club)
+            except OSError:
+                self.host.notify("ساخت نسخهٔ پشتیبان ممکن نبود؛ تغییری اعمال نشد.")
+            else:
+                self.host.club = result["club"]
+                self.host.commit("اطلاعات مردان از gym.db وارد شد؛ بانوان تغییر نکردند.")
         confirm.deleteLater()
 
     def dashboard(self):

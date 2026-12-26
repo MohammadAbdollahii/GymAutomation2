@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Migrate a legacy GymManager gym.db (men section only) to Padra JSON.
+"""Migrate a legacy per-section GymManager SQLite database (men only) to Padra JSON.
 
 The SQLite file is opened read-only; the legacy application's _init_db is never
 called.  A current Padra backup can be supplied to preserve club details and the
@@ -271,6 +271,9 @@ def _photo_data(
         database.parent / raw_path,
         database.parent / "photos" / raw_path,
         photos_dir / raw_path,
+        # The supplied schema uses photos-<section>/; only the men branch is
+        # migrated, so photos-men is safe to search here.
+        database.parent / "photos-men" / raw_path,
     ]
     source = next((candidate for candidate in candidates if candidate.is_file()), None)
     if source is None:
@@ -336,6 +339,15 @@ def _migrate_branch(
     warnings: list[str] = []
     photo_stats = {"embedded": 0, "missing": 0, "skipped": 0}
     settings = _read_settings(conn)
+
+    # The schema can store one database per section.  Never accidentally turn
+    # a women database into the men branch; older gym.db files may omit it.
+    section = _text(settings.get("section"), "بخش پایگاه داده", fallback="").strip().lower()
+    section = section.replace("-", "_")
+    if section in {"women", "woman", "female", "gym_women", "زنان", "زن"}:
+        raise MigrationError("این فایل مربوط به بخش بانوان است؛ فقط فایل بخش مردان را انتخاب کنید.")
+    if section and section not in {"men", "male", "gym_men", "مردان", "مرد"}:
+        raise MigrationError("بخش پایگاه داده قدیمی مشخص نیست؛ فقط فایل بخش مردان را انتخاب کنید.")
 
     plans: list[dict[str, Any]] = []
     plan_by_name: dict[str, int] = {}
@@ -648,7 +660,7 @@ def _migrate_branch(
         "payments": payments,
         "adjustments": adjustments,
     }
-    for key, output_key in (("last_backup", "lastbackup"), ("last_reset", "lastreset")):
+    for key, output_key in (("last_backup", "lastBackup"), ("last_reset", "lastReset")):
         raw = _setting(settings, (key, output_key), None)
         if raw in (None, ""):
             continue
@@ -770,6 +782,29 @@ def _parse_zone(value: str | None) -> tzinfo | None:
         ) from error
 
 
+def read_legacy_branch(
+    database: Path,
+    *,
+    embed_photos: bool = False,
+    zone: tzinfo | None = None,
+) -> tuple[dict[str, Any], list[str], dict[str, int]]:
+    """Read and normalize the men section without modifying the SQLite file."""
+    database = Path(database).resolve()
+    if not database.is_file():
+        raise MigrationError("فایل دیتابیس قدیمی پیدا نشد.")
+    try:
+        conn = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            return _migrate_branch(
+                conn, database, database.parent / "photos", embed_photos=embed_photos, zone=zone
+            )
+        finally:
+            conn.close()
+    except sqlite3.Error as error:
+        raise MigrationError("خواندن پایگاه داده SQLite ممکن نبود.") from error
+
+
 def migrate(
     database: Path,
     current_backup: Path | None,
@@ -783,22 +818,14 @@ def migrate(
     current_backup = current_backup.resolve() if current_backup is not None else None
     output = output.resolve()
     if not database.is_file():
-        raise MigrationError("فایل gym.db پیدا نشد.")
+        raise MigrationError("فایل دیتابیس قدیمی پیدا نشد.")
     if output == database or (current_backup is not None and output == current_backup):
         raise MigrationError("فایل خروجی نمی‌تواند جایگزین gym.db یا بکاپ فعلی شود.")
 
     current = _load_current_backup(current_backup) if current_backup is not None else None
-    try:
-        conn = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            branch, warnings, photo_stats = _migrate_branch(
-                conn, database, database.parent / "photos", embed_photos=embed_photos, zone=zone
-            )
-        finally:
-            conn.close()
-    except sqlite3.Error as error:
-        raise MigrationError("خواندن پایگاه داده SQLite ممکن نبود.") from error
+    branch, warnings, photo_stats = read_legacy_branch(
+        database, embed_photos=embed_photos, zone=zone
+    )
 
     if current is None:
         data = _fragment(branch, database)
@@ -832,7 +859,7 @@ def main(argv: list[str] | None = None) -> int:
         help="بکاپ JSON کامل فعلی (برای حفظ بخش بانوان و اطلاعات باشگاه)",
     )
     parser.add_argument("--output", type=Path, help="نام فایل JSON خروجی")
-    parser.add_argument("--embed-photos", action="store_true", help="جاسازی عکس‌های کوچک موجود کنار gym.db یا در photos")
+    parser.add_argument("--embed-photos", action="store_true", help="جاسازی عکس‌های کوچک کنار gym.db، photos یا photos-men")
     parser.add_argument(
         "--timezone",
         help="منطقه زمانی زمان‌های قدیمی، مثل Asia/Tehran یا +03:30؛ پیش‌فرض منطقه زمانی ویندوز",

@@ -3,7 +3,8 @@
 import sys
 from pathlib import Path
 
-from demo_data import CALENDAR, LOCALE, DemoAccess, read_club, sample, save_club
+from club_db import ClubStoreError, read_club_db, save_club_db
+from demo_data import CALENDAR, LOCALE, DemoAccess, read_club, sample
 from demo_dialogs import AccessDialog, Editor, help_dialog
 from demo_pages import DemoPage
 from padra import SecurityPanel
@@ -188,12 +189,26 @@ class PadraWindow(QMainWindow):
             folder or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
         )
         self.folder.mkdir(parents=True, exist_ok=True)
+        self.database_file = self.folder / "club.db"
         self.data_file = self.folder / "club.json"
         try:
-            self.club = read_club(self.data_file) if self.data_file.exists() else sample()
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            if self.database_file.exists():
+                self.club = read_club_db(self.database_file)
+            elif self.data_file.exists():
+                # One-time migration from the previous JSON-only preview.
+                self.club = read_club(self.data_file)
+                save_club_db(self.database_file, self.club)
+            else:
+                self.club = sample()
+                save_club_db(self.database_file, self.club)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, ClubStoreError):
             self.club = sample()
+            self.database_file = self.folder / "club-recovery.db"
             self.data_file = self.folder / "club-recovery.json"
+            try:
+                save_club_db(self.database_file, self.club)
+            except (OSError, ClubStoreError):
+                pass
             QTimer.singleShot(
                 0, lambda: self.notify("فایل اصلی قابل خواندن نبود. تغییرات در فایل جداگانه ذخیره می‌شود.")
             )
@@ -421,9 +436,9 @@ class PadraWindow(QMainWindow):
 
     def commit(self, message="تغییرات ذخیره شد."):
         try:
-            save_club(self.data_file, self.club)
-        except OSError:
-            message = "ذخیره تغییرات روی دیسک ممکن نبود."
+            save_club_db(self.database_file, self.club)
+        except (OSError, ClubStoreError, TypeError, ValueError):
+            message = "ذخیره تغییرات در پایگاه داده ممکن نبود."
         self.show_page()
         self.notify(message)
 

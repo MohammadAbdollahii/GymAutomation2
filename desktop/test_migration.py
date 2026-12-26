@@ -4,11 +4,13 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import migrate_gym_db as migration
+import desktop_migration as desktop_migration
+import club_db
 
 
 def branch(fee=0):
@@ -128,6 +130,38 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(result["members"], 1)
         self.assertEqual(result["guests"], 1)
 
+    def test_schema_settings_keep_camel_case_backup_timestamps(self):
+        conn = sqlite3.connect(self.db)
+        conn.executemany(
+            "INSERT OR REPLACE INTO settings VALUES (?,?)",
+            [
+                ("section", "men"),
+                ("last_backup", "2026-01-02 03:04:05"),
+                ("last_reset", "2026-01-03 04:05:06"),
+            ],
+        )
+        conn.commit()
+        conn.close()
+        migrated, _, _ = migration.read_legacy_branch(self.db, zone=timezone.utc)
+        self.assertEqual(
+            migrated["lastBackup"],
+            int(datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp() * 1000),
+        )
+        self.assertEqual(
+            migrated["lastReset"],
+            int(datetime(2026, 1, 3, 4, 5, 6, tzinfo=timezone.utc).timestamp() * 1000),
+        )
+        self.assertNotIn("lastbackup", migrated)
+        self.assertNotIn("lastreset", migrated)
+
+    def test_women_section_database_is_rejected(self):
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT OR REPLACE INTO settings VALUES ('section','women')")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(migration.MigrationError):
+            migration.read_legacy_branch(self.db)
+
     def test_oversize_output_is_not_written(self):
         original_limit = migration.MAX_JSON_BYTES
         migration.MAX_JSON_BYTES = 1
@@ -146,8 +180,34 @@ class MigrationTests(unittest.TestCase):
         self.assertNotIn("women", data)
         self.assertEqual(len(data["men"]["members"]), 2)
 
+    def test_desktop_import_preserves_women_and_converts_schema(self):
+        before = hashlib.sha256(self.db.read_bytes()).digest()
+        result = desktop_migration.migrate_desktop(self.db, self.current_data)
+        data = result["club"]
+        desktop_migration.validate_desktop_club(data)
+        self.assertEqual(data["women"], self.current_data["women"])
+        men = data["men"]
+        self.assertEqual(len(men["members"]), 1)
+        self.assertEqual(men["members"][0]["name"], "علی تستی")
+        self.assertEqual(men["members"][0]["plan"], 1)
+        self.assertEqual(len(men["visits"]), 2)
+        member_visit = next(visit for visit in men["visits"] if visit["member"] == 1)
+        self.assertEqual(member_visit["exit"] - member_visit["enter"], 2 * 60 * 60 * 1000)
+        guest_visit = next(visit for visit in men["visits"] if visit["member"] is None)
+        self.assertIsNone(guest_visit["exit"])
+        self.assertEqual(len(men["entries"]), 1)
+        self.assertEqual(men["entries"][0]["amount"], 1000)
+        self.assertIn("تخفیف", men["entries"][0]["label"])
+        self.assertEqual(len(men["legacyPayments"]), 1)
+        self.assertEqual(len(men["legacyAdjustments"]), 1)
+        database_copy = self.root / "imported-club.db"
+        club_db.save_club_db(database_copy, data)
+        self.assertEqual(club_db.read_club_db(database_copy), data)
+        self.assertEqual(before, hashlib.sha256(self.db.read_bytes()).digest())
+
     def test_photos_are_optional_and_embedded_when_requested(self):
-        photo_dir = self.root / "photos"
+        # The supplied legacy schema stores section photos in photos-<section>/.
+        photo_dir = self.root / "photos-men"
         photo_dir.mkdir()
         # A tiny valid PNG is enough to exercise the data-URL path.
         png = bytes.fromhex(
