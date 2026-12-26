@@ -385,22 +385,22 @@ class DemoPage(QFrame):
                 continue
             normalized = normalize_member(m, self.data, timestamp)
             status_key = status_of(normalized, timestamp)
-            status = colored_status(status_key)
+            status = STATUS_LABELS[status_key]
             edit = ("مدیریت", lambda item=m: self.member_actions(item))
             if reception:
                 edit = ("ویرایش", lambda item=m: self.edit_member(item))
                 visit = next((v for v in visits if v["member"] == m["id"]), None)
-                presence = "حاضر از " + time_text(visit["enter"]) if visit else "خارج از باشگاه"
-                # Keep reception's presence wording while reflecting the member status color.
-                status = colored_status(status_key, presence)
+                status = "حاضر از " + time_text(visit["enter"]) if visit else "خارج از باشگاه"
                 if visit:
                     edit = ("ثبت خروج", lambda v=visit: self.exit(v))
                 elif not normalized.get("active", True):
-                    edit = colored_status("inactive", "غیرفعال")
+                    edit = "غیرفعال"
                 elif normalized.get("sessionsLeft", 0) <= 0:
-                    edit = colored_status("nosessions", "بدون جلسه")
+                    edit = "بدون جلسه"
                 else:
                     edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]))
+            else:
+                status = colored_status(status_key)
             rows.append(
                 [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans.get(m["plan"], "—"), status, edit]
             )
@@ -680,9 +680,6 @@ class DemoPage(QFrame):
             dialog.body.addWidget(
                 action(label, lambda h=handler: run(h), width=300), 0, ALIGN.AlignHCenter
             )
-        close = Button("بستن", height=42)
-        close.clicked.connect(dialog.reject)
-        dialog.body.addWidget(close, 0, ALIGN.AlignHCenter)
         dialog.exec()
 
     def toggle_member(self, member):
@@ -916,7 +913,7 @@ class DemoPage(QFrame):
         rows = [
             [
                 p["name"], fa(p["days"]), fa(p.get("sessions", 0)), fa(p["price"]),
-                colored_status("active" if p.get("active", True) else "inactive"),
+                ("فعال" if p.get("active", True) else "غیرفعال"),
                 ("ویرایش", lambda plan=p: self.edit_plan(plan)),
             ]
             for p in self.data["plans"]
