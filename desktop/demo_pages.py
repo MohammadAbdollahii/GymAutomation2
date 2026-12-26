@@ -38,6 +38,7 @@ from demo_dialogs import Dialog, Editor, action_row, input_line
 from desktop_migration import MigrationError, migrate_desktop, validate_desktop_club
 from padra.security import SECTIONS
 from padra.ui import ALIGN, GOLD, MUTED, TEXT, Button, Text, box, divider, font, heading
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -63,6 +64,27 @@ STATUS_LABELS = {
     "debt": "بدهکار",
     "inactive": "غیرفعال",
 }
+STATUS_COLORS = {
+    "active": "#4ADE80",
+    "debt": "#F3C94F",
+    "inactive": "#F87171",
+    "nosessions": "#FB923C",
+}
+
+
+class ColoredStatus(str):
+    def __new__(cls, text, color):
+        value = super().__new__(cls, text)
+        value.color = color
+        return value
+
+
+def colored_status(status_key, text=None):
+    value = STATUS_LABELS[status_key] if text is None else text
+    color = STATUS_COLORS.get(status_key)
+    return ColoredStatus(value, color) if color else value
+
+
 WEEKDAYS = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"]
 
 
@@ -138,7 +160,9 @@ class DemoPage(QFrame):
         check = QCheckBox("امکان ثبت ورود مهمان بدون عضویت")
         check.setChecked(self.data["allowGuests"])
         self.body.addWidget(check, 0, ALIGN.AlignAbsolute | ALIGN.AlignRight)
-        fee = input_line(self.body, "هزینه هر جلسه مهمان (تومان)", self.data["fee"], 12)
+        fee = input_line(
+            self.body, "هزینه هر جلسه مهمان (تومان)", self.data["fee"], 12, numeric=True
+        )
         fee.setEnabled(check.isChecked())
         check.toggled.connect(fee.setEnabled)
         debt_limit = input_line(
@@ -146,6 +170,7 @@ class DemoPage(QFrame):
             "سقف بدهی مجاز برای ورود (تومان)",
             self.data.get("debtLimit", DEFAULT_DEBT_LIMIT),
             12,
+            numeric=True,
         )
         self.body.addWidget(Text(
             "تا این سقف بدهی، ورود مجاز است و بیشتر از آن رد می‌شود. مقدار صفر یعنی فقط اعضای بدون بدهی می‌توانند وارد شوند.",
@@ -295,7 +320,9 @@ class DemoPage(QFrame):
                     button.clicked.connect(lambda _=False, fn=handler: fn())
                     grid.setCellWidget(i, j, button)
                 else:
-                    item = QTableWidgetItem(value)
+                    item = QTableWidgetItem(str(value))
+                    if isinstance(value, ColoredStatus):
+                        item.setForeground(QBrush(QColor(value.color)))
                     item.setTextAlignment(ALIGN.AlignCenter)
                     grid.setItem(i, j, item)
         return grid
@@ -357,18 +384,21 @@ class DemoPage(QFrame):
             if m.get("isGuest", False):
                 continue
             normalized = normalize_member(m, self.data, timestamp)
-            status = STATUS_LABELS[status_of(normalized, timestamp)]
+            status_key = status_of(normalized, timestamp)
+            status = colored_status(status_key)
             edit = ("مدیریت", lambda item=m: self.member_actions(item))
             if reception:
                 edit = ("ویرایش", lambda item=m: self.edit_member(item))
                 visit = next((v for v in visits if v["member"] == m["id"]), None)
-                status = "حاضر از " + time_text(visit["enter"]) if visit else "خارج از باشگاه"
+                presence = "حاضر از " + time_text(visit["enter"]) if visit else "خارج از باشگاه"
+                # Keep reception's presence wording while reflecting the member status color.
+                status = colored_status(status_key, presence)
                 if visit:
                     edit = ("ثبت خروج", lambda v=visit: self.exit(v))
                 elif not normalized.get("active", True):
-                    edit = "غیرفعال"
+                    edit = colored_status("inactive", "غیرفعال")
                 elif normalized.get("sessionsLeft", 0) <= 0:
-                    edit = "بدون جلسه"
+                    edit = colored_status("nosessions", "بدون جلسه")
                 else:
                     edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]))
             rows.append(
@@ -404,22 +434,25 @@ class DemoPage(QFrame):
             [(p["id"], p["name"]) for p in self.data["plans"]],
             m.get("plan", first_plan["id"]),
         )
-        editor.line("days", "روز باقی‌مانده", str(initial_days), 4)
+        editor.line("days", "روز باقی‌مانده", str(initial_days), 4, numeric=True, signed=True)
         editor.line(
             "sessionsLeft",
             "جلسه باقی‌مانده",
             str(current.get("sessionsLeft", first_plan.get("sessions", 0)) if member else first_plan.get("sessions", 0)),
             4,
+            numeric=True,
         )
         if member:
-            editor.line("debt", "بدهی (تومان)", str(current.get("debt", 0)), 12)
+            editor.line("debt", "بدهی (تومان)", str(current.get("debt", 0)), 12, numeric=True)
         else:
             initial_plan = next(
                 (plan for plan in self.data["plans"] if plan["id"] == first_plan["id"]),
                 first_plan,
             )
-            editor.line("paid", "مبلغ پرداختی (تومان)", str(int(initial_plan.get("price", 0))), 12)
-            editor.line("discount", "تخفیف", "0", 12)
+            editor.line(
+                "paid", "مبلغ پرداختی (تومان)", str(int(initial_plan.get("price", 0))), 12, numeric=True
+            )
+            editor.line("discount", "تخفیف", "0", 12, numeric=True)
             editor.options(
                 "unit", "واحد تخفیف", [("amount", "تومان"), ("percent", "درصد")], "amount"
             )
@@ -667,10 +700,16 @@ class DemoPage(QFrame):
         ]
         selected = current.get("plan") if any(plan[0] == current.get("plan") for plan in plans) else None
         editor.options("plan", "پلن", plans, selected)
-        editor.line("discount", "تخفیف", "0", 12)
+        editor.line("discount", "تخفیف", "0", 12, numeric=True)
         editor.options("unit", "واحد تخفیف", [("amount", "تومان"), ("percent", "درصد")], "amount")
         initial_plan = next((plan for plan in self.data["plans"] if plan["id"] == selected), None)
-        editor.line("paid", "مبلغ پرداختی (تومان)", initial_plan["price"] if initial_plan else current["debt"], 12)
+        editor.line(
+            "paid",
+            "مبلغ پرداختی (تومان)",
+            initial_plan["price"] if initial_plan else current["debt"],
+            12,
+            numeric=True,
+        )
         summary = Text("", 13, 500, MUTED, wrap=True)
         editor.body.addWidget(summary)
 
@@ -857,7 +896,7 @@ class DemoPage(QFrame):
     def guest(self):
         editor = Editor(self, "پذیرش مهمان")
         editor.body.addWidget(Text("نام مهمان: مهمان · بدون کد کارت", 14, 500, MUTED))
-        editor.line("amount", "مبلغ دریافتی (تومان)", self.data["fee"], 12)
+        editor.line("amount", "مبلغ دریافتی (تومان)", self.data["fee"], 12, numeric=True)
 
         def validate(changes):
             if not changes["amount"].isdecimal():
@@ -877,7 +916,7 @@ class DemoPage(QFrame):
         rows = [
             [
                 p["name"], fa(p["days"]), fa(p.get("sessions", 0)), fa(p["price"]),
-                ("فعال" if p.get("active", True) else "غیرفعال"),
+                colored_status("active" if p.get("active", True) else "inactive"),
                 ("ویرایش", lambda plan=p: self.edit_plan(plan)),
             ]
             for p in self.data["plans"]
@@ -888,9 +927,9 @@ class DemoPage(QFrame):
         p = plan or {}
         editor = Editor(self, "ویرایش پلن" if plan else "پلن جدید")
         editor.line("name", "نام پلن", p.get("name", ""))
-        editor.line("days", "مدت اعتبار (روز)", p.get("days", 30), 4)
-        editor.line("sessions", "تعداد جلسه", p.get("sessions", 16), 4)
-        editor.line("price", "مبلغ (تومان)", p.get("price", ""), 12)
+        editor.line("days", "مدت اعتبار (روز)", p.get("days", 30), 4, numeric=True)
+        editor.line("sessions", "تعداد جلسه", p.get("sessions", 16), 4, numeric=True)
+        editor.line("price", "مبلغ (تومان)", p.get("price", ""), 12, numeric=True)
         editor.flag("active", "پلن فعال", p.get("active", True))
 
         def validate(changes):
@@ -982,7 +1021,7 @@ class DemoPage(QFrame):
             return
         editor = Editor(self, "ثبت درآمد یا هزینه")
         editor.line("label", "شرح", "", 12)
-        editor.line("amount", "مبلغ (تومان)", "", 12)
+        editor.line("amount", "مبلغ (تومان)", "", 12, numeric=True)
         editor.options("kind", "نوع", [("income", "درآمد"), ("expense", "هزینه")], "income")
 
         def validate(changes):
