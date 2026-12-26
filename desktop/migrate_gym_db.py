@@ -707,6 +707,8 @@ def _full_club(current: dict[str, Any], branch: dict[str, Any]) -> dict[str, Any
     }
     if "logo" in current:
         club["logo"] = copy.deepcopy(current["logo"])
+    if "managerPhoto" in current:
+        club["managerPhoto"] = copy.deepcopy(current["managerPhoto"])
     club["men"] = branch
     # Deep copy is intentional: women must remain byte-for-byte equivalent as
     # JSON data, and no men migration code is allowed to mutate that object.

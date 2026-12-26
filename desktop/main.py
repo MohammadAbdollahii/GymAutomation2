@@ -1,12 +1,13 @@
 """Run the standalone Padra Gym design preview with: python main.py"""
 
+import base64
 import sys
 from pathlib import Path
 
 from club_db import ClubStoreError, read_club_db, save_club_db
 from demo_data import CALENDAR, LOCALE, DemoAccess, read_club, sample
 from demo_dialogs import AccessDialog, Editor, help_dialog
-from demo_pages import DemoPage
+from demo_pages import DemoPage, action
 from padra import SecurityPanel
 from padra.security import SECTIONS
 from padra.ui import (
@@ -27,11 +28,12 @@ from padra.ui import (
     scale_content,
     theme,
 )
-from PySide6.QtCore import QDate, QPoint, QStandardPaths, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QByteArray, QDate, QPoint, QStandardPaths, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QFileDialog,
     QFrame,
     QLabel,
     QMainWindow,
@@ -59,7 +61,23 @@ TABS = {
 }
 
 
-def avatar():
+def avatar_pixmap(photo=""):
+    """Return the circular manager avatar, falling back to the sample portrait."""
+    source = QPixmap(str(ASSETS / "portrait.webp"))
+    if isinstance(photo, str) and photo:
+        try:
+            header, encoded = photo.split(",", 1)
+            if header not in {
+                "data:image/png;base64",
+                "data:image/jpeg;base64",
+                "data:image/webp;base64",
+            }:
+                raise ValueError
+            image = QPixmap()
+            if image.loadFromData(QByteArray(base64.b64decode(encoded, validate=True))):
+                source = image
+        except (TypeError, ValueError):
+            pass
     image = QPixmap(88, 88)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
@@ -68,15 +86,26 @@ def avatar():
     clip = QPainterPath()
     clip.addEllipse(0, 0, 86, 86)
     painter.setClipPath(clip)
-    painter.drawPixmap(0, 0, 86, 86, QPixmap(str(ASSETS / "portrait.webp")))
+    scaled = source.scaled(
+        86,
+        86,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    painter.drawPixmap((86 - scaled.width()) // 2, (86 - scaled.height()) // 2, scaled)
     painter.setClipping(False)
     painter.setPen(QPen(QColor("#17171C"), 4))
     painter.setBrush(QColor(GOLD))
     painter.drawEllipse(2, 64, 19, 19)
     painter.end()
     image.setDevicePixelRatio(2)
+    return image
+
+
+def avatar(photo=""):
     label = QLabel()
-    label.setPixmap(image)
+    label.setAccessibleName("عکس مدیر")
+    label.setPixmap(avatar_pixmap(photo))
     return label
 
 
@@ -137,7 +166,8 @@ class Sidebar(QFrame):
         layout.addWidget(divider())
         self.profile = Button(style="profile", align_start=True, gap=12)
         self.profile.setAccessibleName("ویرایش پروفایل")
-        self.profile.row.insertWidget(0, avatar())
+        self.avatar = avatar()
+        self.profile.row.insertWidget(0, self.avatar)
         self.profile_info = QWidget()
         names = box(self.profile_info)
         self.manager = Text("", 15, 740)
@@ -372,9 +402,60 @@ class PadraWindow(QMainWindow):
     def edit_profile(self):
         dialog = Editor(self, "ویرایش پروفایل")
         dialog.line("manager", "نام و نام خانوادگی مدیر", self.club["manager"], 35)
+        photo = self.club.get("managerPhoto", "")
+        photo_preview = avatar(photo)
+        dialog.body.addWidget(photo_preview, 0, ALIGN.AlignHCenter)
+        photo_label = Text("عکس انتخاب شده" if photo else "بدون عکس", 13, 500, MUTED)
+        dialog.body.addWidget(photo_label)
+
+        def update_photo():
+            photo_preview.setPixmap(avatar_pixmap(photo))
+            photo_label.setText("عکس انتخاب شده" if photo else "بدون عکس")
+
+        def choose_photo():
+            nonlocal photo
+            path, _ = QFileDialog.getOpenFileName(
+                dialog, "انتخاب عکس مدیر", "", "Images (*.png *.jpg *.jpeg *.webp)"
+            )
+            if not path:
+                return
+            source = Path(path)
+            try:
+                if source.stat().st_size > 1_000_000:
+                    self.notify("حجم عکس نباید بیشتر از ۱ مگابایت باشد.")
+                    return
+                mime = {
+                    ".png": "image/png",
+                    ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                    ".webp": "image/webp",
+                }.get(source.suffix.lower())
+                if not mime:
+                    self.notify("فرمت عکس پشتیبانی نمی‌شود.")
+                    return
+                photo = "data:" + mime + ";base64," + base64.b64encode(source.read_bytes()).decode("ascii")
+                update_photo()
+            except OSError:
+                self.notify("خواندن عکس ممکن نبود.")
+
+        def remove_photo():
+            nonlocal photo
+            photo = ""
+            update_photo()
+
+        photo_actions = box(horizontal=True, gap=10)
+        photo_actions.addWidget(action("انتخاب عکس", choose_photo, width=150))
+        photo_actions.addWidget(action("حذف عکس", remove_photo, width=150))
+        photo_actions.addStretch()
+        dialog.body.addLayout(photo_actions)
+
         changes = dialog.get_values()
         if changes:
             self.club.update(changes)
+            if photo:
+                self.club["managerPhoto"] = photo
+            else:
+                self.club.pop("managerPhoto", None)
             self.commit()
 
     def finance_locked(self):
@@ -442,6 +523,7 @@ class PadraWindow(QMainWindow):
         self.finance_lock_button.setAccessibleName(lock_hint)
         self.setWindowTitle(title + " | " + self.club["name"])
         self.sidebar.manager.setText(self.club["manager"])
+        self.sidebar.avatar.setPixmap(avatar_pixmap(self.club.get("managerPhoto", "")))
         self.sidebar.department.caption.setText(SECTIONS[self.department])
         self.sidebar.department.setAccessibleName(SECTIONS[self.department])
         for key, button in self.sidebar.links.items():

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
   CalendarDays,
@@ -14,6 +14,7 @@ import {
   EllipsisVertical,
   History,
   IdCard,
+  Image as ImageIcon,
   LayoutDashboard,
   LockKeyhole,
   Mars,
@@ -295,11 +296,14 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [modal, setModal] = useState<"help" | "profile" | Section | null>(null);
   const [profile, setProfile] = useState(club.manager);
+  const [profilePhoto, setProfilePhoto] = useState(club.managerPhoto || "");
+  const [profileError, setProfileError] = useState("");
   const [unread, setUnread] = useState(true);
   const [toast, setToast] = useState("");
   const [saved, setSaved] = useState(true);
   const toastTimer = useRef<number>(0);
   const drawerToggle = useRef<HTMLButtonElement>(null);
+  const profileInput = useRef<HTMLInputElement>(null);
   const label = navigation.find((item) => item.id === page)!.label;
 
   useEffect(() => {
@@ -367,6 +371,30 @@ export default function App() {
     updateBranch,
   };
   const closeModal = () => setModal(null);
+  const chooseProfilePhoto = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 1_000_000) {
+      setProfileError("حجم عکس نباید بیشتر از ۱ مگابایت باشد.");
+      return;
+    }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setProfileError("فرمت عکس پشتیبانی نمی‌شود.");
+      return;
+    }
+    setProfileError("");
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setProfilePhoto(reader.result);
+      } else {
+        setProfileError("خواندن عکس انجام نشد.");
+      }
+    };
+    reader.onerror = () => setProfileError("خواندن عکس انجام نشد.");
+    reader.readAsDataURL(file);
+  };
   return (
     <div className={`app-shell ${collapsed ? "collapsed" : ""} ${drawer ? "drawer-open" : ""}`}>
       {drawer && <button className="drawer-overlay" onClick={() => setDrawer(false)} aria-label="بستن منو" />}
@@ -428,7 +456,7 @@ export default function App() {
           toggle={
             <>
               <div className="avatar">
-                <img alt="" src={portrait} />
+                <img alt="عکس مدیر" src={club.managerPhoto || portrait} />
               </div>
               <div className="account-text">
                 <strong>{club.manager}</strong>
@@ -441,6 +469,8 @@ export default function App() {
           <button
             onClick={() => {
               setProfile(club.manager);
+              setProfilePhoto(club.managerPhoto || "");
+              setProfileError("");
               setModal("profile");
             }}
           >
@@ -546,11 +576,44 @@ export default function App() {
             className="space-y-5"
             onSubmit={(e) => {
               e.preventDefault();
-              updateClub({ manager: profile.trim() });
+              updateClub({ manager: profile.trim(), managerPhoto: profilePhoto || undefined });
               closeModal();
             }}
           >
             <TextField label="نام و نام خانوادگی مدیر" value={profile} onChange={setProfile} maxLength={35} />
+            <div className="member-photo-editor">
+              <div className="member-photo-preview">
+                {profilePhoto ? <img src={profilePhoto} alt="عکس مدیر" /> : <UserRoundCog size={32} />}
+              </div>
+              <div>
+                <h3>عکس مدیر</h3>
+                <p className="muted text-sm">PNG، JPG یا WebP؛ حداکثر ۱ مگابایت.</p>
+                <input
+                  ref={profileInput}
+                  type="file"
+                  className="hidden"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={chooseProfilePhoto}
+                />
+                <div className="settings-button-row">
+                  <button type="button" className="btn secondary" onClick={() => profileInput.current?.click()}>
+                    <ImageIcon size={17} /> انتخاب عکس
+                  </button>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    disabled={!profilePhoto}
+                    onClick={() => {
+                      setProfilePhoto("");
+                      setProfileError("");
+                    }}
+                  >
+                    حذف عکس
+                  </button>
+                </div>
+              </div>
+            </div>
+            {profileError && <p className="field-error" role="alert">{profileError}</p>}
             <Actions cancel={closeModal} />
           </form>
         </Dialog>

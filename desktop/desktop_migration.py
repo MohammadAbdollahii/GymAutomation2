@@ -108,6 +108,10 @@ def validate_desktop_club(data: Any) -> None:
     for field in ("name", "phone", "manager", "address"):
         if not _text(data.get(field)):
             raise MigrationError(f"فیلد {field} در اطلاعات باشگاه معتبر نیست.")
+    if "managerPhoto" in data and (
+        not isinstance(data["managerPhoto"], str) or len(data["managerPhoto"]) > 2_000_000
+    ):
+        raise MigrationError("عکس مدیر در اطلاعات باشگاه معتبر نیست.")
     for key in ("men", "women"):
         if key not in data:
             raise MigrationError(f"کلید {key} در اطلاعات باشگاه وجود ندارد.")
