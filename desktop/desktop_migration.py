@@ -40,6 +40,8 @@ def _validate_branch(branch: Any, label: str) -> None:
         raise MigrationError(f"ساختار بخش {label} در JSON دسکتاپ معتبر نیست.")
     if type(branch.get("allowGuests")) is not bool or not _number(branch.get("fee")):
         raise MigrationError(f"تنظیمات بخش {label} معتبر نیست.")
+    if "debtLimit" in branch and not _number(branch["debtLimit"]):
+        raise MigrationError(f"سقف بدهی بخش {label} معتبر نیست.")
     if not isinstance(branch.get("plans"), list) or not branch["plans"]:
         raise MigrationError(f"پلن‌های بخش {label} معتبر نیستند.")
     for group in ("plans", "members", "visits", "entries"):

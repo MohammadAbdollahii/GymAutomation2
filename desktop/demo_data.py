@@ -179,6 +179,8 @@ def read_club(path):
         if type(b["allowGuests"]) is not bool or not b["plans"]:
             raise ValueError
         number(b["fee"])
+        if "debtLimit" in b:
+            number(b["debtLimit"])
         for group in ("plans", "members", "visits", "entries"):
             if not isinstance(b[group], list):
                 raise TypeError

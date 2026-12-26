@@ -7,8 +7,11 @@ from pathlib import Path
 
 from club_logic import (
     DAY_MS,
+    DEFAULT_DEBT_LIMIT,
+    MAX_SAFE_INTEGER,
     adjust_member as adjust_member_logic,
     absent_members,
+    calculate_remaining_debt,
     create_member as create_member_logic,
     days_left,
     enter_member,
@@ -125,7 +128,11 @@ class DemoPage(QFrame):
         action_row(self.body, submit, self.host.show_page)
 
     def guest_settings(self):
-        description = "قوانین پذیرش مهمان در " + SECTIONS[self.host.department] + " را مشخص کنید."
+        description = (
+            "قوانین پذیرش مهمان و سقف بدهی مجاز برای ورود در "
+            + SECTIONS[self.host.department]
+            + " را مشخص کنید."
+        )
         self.body.addLayout(heading("UsersRound", "پذیرش و مهمان", description))
         check = QCheckBox("امکان ثبت ورود مهمان بدون عضویت")
         check.setChecked(self.data["allowGuests"])
@@ -133,14 +140,29 @@ class DemoPage(QFrame):
         fee = input_line(self.body, "هزینه هر جلسه مهمان (تومان)", self.data["fee"], 12)
         fee.setEnabled(check.isChecked())
         check.toggled.connect(fee.setEnabled)
+        debt_limit = input_line(
+            self.body,
+            "سقف بدهی مجاز برای ورود (تومان)",
+            self.data.get("debtLimit", DEFAULT_DEBT_LIMIT),
+            12,
+        )
+        self.body.addWidget(Text(
+            "تا این سقف بدهی، ورود مجاز است و بیشتر از آن رد می‌شود. مقدار صفر یعنی فقط اعضای بدون بدهی می‌توانند وارد شوند.",
+            13, 400, MUTED, wrap=True,
+        ))
 
         def submit():
+            limit = digits(debt_limit.text())
+            if not limit.isdecimal() or int(limit) > MAX_SAFE_INTEGER:
+                self.host.notify("سقف بدهی باید عدد صحیح و غیر منفی باشد.")
+                return
             if check.isChecked() and not fee.text().isdecimal():
                 self.host.notify("هزینه هر جلسه را به عدد وارد کنید.")
                 return
             self.data["allowGuests"] = check.isChecked()
             if check.isChecked():
                 self.data["fee"] = int(fee.text())
+            self.data["debtLimit"] = int(limit)
             self.host.commit()
 
         action_row(self.body, submit, self.host.show_page)
@@ -389,11 +411,48 @@ class DemoPage(QFrame):
         if member:
             editor.line("debt", "بدهی (تومان)", str(current.get("debt", 0)), 12)
         else:
-            editor.line("paid", "مبلغ پرداختی (تومان)", "0", 12)
+            initial_plan = next(
+                (plan for plan in self.data["plans"] if plan["id"] == first_plan["id"]),
+                first_plan,
+            )
+            editor.line("paid", "مبلغ پرداختی (تومان)", str(int(initial_plan.get("price", 0))), 12)
+            payment_summary = Text("", 13, 500, MUTED, wrap=True)
+            editor.body.addWidget(payment_summary)
             editor.body.addWidget(Text(
-                "بدهی بر اساس قیمت پلن و مبلغ پرداختی محاسبه می‌شود و پرداخت در دفتر مالی ثبت می‌شود.",
+                "با تغییر پلن یا مبلغ پرداختی، بدهی باقی‌مانده محاسبه می‌شود و پرداخت در دفتر مالی ثبت می‌شود.",
                 13, 400, MUTED, wrap=True,
             ))
+
+            def selected_plan():
+                return next(
+                    (
+                        plan for plan in self.data["plans"]
+                        if plan["id"] == editor.fields["plan"].currentData()
+                    ),
+                    None,
+                )
+
+            def update_payment_summary(*_):
+                plan = selected_plan()
+                price = int(plan.get("price", 0)) if plan else 0
+                paid_text = digits(editor.fields["paid"].text())
+                paid_value = int(paid_text) if paid_text.isdecimal() else 0
+                debt = calculate_remaining_debt(price, paid_value)
+                payment_summary.setText(
+                    f"قیمت پلن: {fa(price)} تومان\n"
+                    f"مبلغ پرداختی: {fa(paid_value)} تومان\n"
+                    f"بدهی بعد از ثبت: {fa(debt)} تومان"
+                )
+
+            def change_plan(*_):
+                plan = selected_plan()
+                if plan is not None:
+                    editor.fields["paid"].setText(str(int(plan.get("price", 0))))
+                update_payment_summary()
+
+            editor.fields["plan"].currentIndexChanged.connect(change_plan)
+            editor.fields["paid"].textChanged.connect(update_payment_summary)
+            update_payment_summary()
         editor.flag("active", "عضویت فعال", m.get("active", True))
         photo_label = Text("عکس انتخاب شده" if photo else "بدون عکس", 13, 500, MUTED)
         editor.body.addWidget(photo_label)
@@ -535,10 +594,12 @@ class DemoPage(QFrame):
             ),
         ]
         for label, handler in actions:
-            dialog.body.addWidget(action(label, lambda h=handler: run(h), width=300))
+            dialog.body.addWidget(
+                action(label, lambda h=handler: run(h), width=300), 0, ALIGN.AlignHCenter
+            )
         close = Button("بستن", height=42)
         close.clicked.connect(dialog.reject)
-        dialog.body.addWidget(close)
+        dialog.body.addWidget(close, 0, ALIGN.AlignHCenter)
         dialog.exec()
 
     def toggle_member(self, member):
@@ -563,9 +624,15 @@ class DemoPage(QFrame):
         summary = Text("", 13, 500, MUTED, wrap=True)
         editor.body.addWidget(summary)
 
+        def selected_plan():
+            return next(
+                (row for row in self.data["plans"] if row["id"] == editor.fields["plan"].currentData()),
+                None,
+            )
+
         def update_summary(*_):
-            plan = next((row for row in self.data["plans"] if row["id"] == editor.fields["plan"].currentData()), None)
-            price = plan.get("price", 0) if plan else 0
+            plan = selected_plan()
+            price = int(plan.get("price", 0)) if plan else 0
             discount_text = digits(editor.fields["discount"].text())
             paid_text = digits(editor.fields["paid"].text())
             discount_value = int(discount_text) if discount_text.isdecimal() else 0
@@ -574,16 +641,28 @@ class DemoPage(QFrame):
                 discount_amount = min(price, int(price * discount_value / 100 + 0.5))
             else:
                 discount_amount = min(price, discount_value)
-            debt_after = max(0, current.get("debt", 0) + price - discount_amount - paid_value)
+            debt_after = calculate_remaining_debt(
+                price, paid_value, prior_debt=current.get("debt", 0), discount=discount_amount
+            )
             summary.setText(
-                f"قیمت پلن: {fa(price)} تومان\nتخفیف: {fa(discount_amount)} تومان\n"
+                f"قیمت پلن: {fa(price)} تومان\n"
+                f"مبلغ پرداختی: {fa(paid_value)} تومان\n"
+                f"تخفیف: {fa(discount_amount)} تومان\n"
                 f"بدهی بعد از ثبت: {fa(debt_after)} تومان"
             )
 
-        for field in ("plan", "unit"):
-            editor.fields[field].currentIndexChanged.connect(update_summary)
-        for field in ("discount", "paid"):
-            editor.fields[field].textChanged.connect(update_summary)
+        def change_plan(*_):
+            plan = selected_plan()
+            editor.fields["discount"].setText("0")
+            editor.fields["paid"].setText(
+                str(int(plan.get("price", 0)) if plan else current.get("debt", 0))
+            )
+            update_summary()
+
+        editor.fields["plan"].currentIndexChanged.connect(change_plan)
+        editor.fields["unit"].currentIndexChanged.connect(update_summary)
+        editor.fields["discount"].textChanged.connect(update_summary)
+        editor.fields["paid"].textChanged.connect(update_summary)
         update_summary()
 
         def validate(changes):

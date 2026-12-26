@@ -3,7 +3,7 @@
 from demo_data import DEMO_PASSWORD, DemoAccess
 from padra.security import SECTIONS
 from padra.ui import ERROR, GOLD, MUTED, Button, SecretField, Text, box, divider, theme
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QGridLayout, QLineEdit, QWidget
 
@@ -47,18 +47,44 @@ class Dialog(QDialog):
         self.body.addWidget(Text(title, 20, 760))
         self.error = Text("", 13, 480, ERROR, wrap=True)
         self.error.hide()
+        self._center_timer = QTimer(self, singleShot=True, interval=0)
+        self._center_timer.timeout.connect(self._center_when_visible)
 
     def fail(self, message):
         self.error.setText(message)
         self.error.show()
 
-    def exec(self):
-        """Open centered on the primary screen, including editor dialogs."""
+    def _center_on_screen(self):
+        """Center using the final layout size and the parent's screen."""
+        if self.layout() is not None:
+            self.layout().activate()
         self.adjustSize()
-        screen = QGuiApplication.primaryScreen()
+        size = self.sizeHint()
+        if size.width() > 0 and size.height() > 0:
+            self.resize(size)
+        parent = self.parentWidget()
+        screen = parent.screen() if parent is not None else self.screen()
+        if screen is None:
+            screen = QGuiApplication.primaryScreen()
         if screen is not None:
-            self.move(screen.availableGeometry().center() - self.rect().center())
+            frame = self.frameGeometry()
+            frame.moveCenter(screen.availableGeometry().center())
+            self.move(frame.topLeft())
+
+    def _center_when_visible(self):
+        # Qt can resize a dialog while showing it; repeat centering after that.
+        if self.isVisible():
+            self._center_on_screen()
+
+    def exec(self):
+        """Open centered horizontally and vertically on the parent's screen."""
+        self._center_on_screen()
+        self._center_timer.start()
         return super().exec()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._center_on_screen()
 
 
 class Editor(Dialog):
