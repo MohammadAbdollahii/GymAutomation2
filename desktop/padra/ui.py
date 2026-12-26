@@ -184,7 +184,12 @@ class Button(QPushButton):
             self.toggled.connect(self._recolor)
 
     def _recolor(self, checked):
-        highlight = INK if self.objectName() == "nav" else GOLD
+        if self.objectName() == "nav":
+            highlight = INK
+        elif self.objectName() == "tab":
+            highlight = GOLD_LIGHT
+        else:
+            highlight = GOLD
         if self.caption:
             self.caption.tint(highlight if checked else self.ink)
         if self.symbol:

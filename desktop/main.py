@@ -337,6 +337,7 @@ class PadraWindow(QMainWindow):
         self.tab_bar = frame("tabBar")
         self.tab_group = QButtonGroup(self)
         self.tab_row = box(self.tab_bar, horizontal=True)
+        self.tab_row.setContentsMargins(0, 4, 0, 4)
         self.tabs = {}
         for key, (title, glyph) in TABS.items():
             tab = Button(title, glyph, "tab", size=16, weight=600, color="#A5A5AD", height=None)
