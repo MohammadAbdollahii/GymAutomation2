@@ -49,6 +49,21 @@ class ClubLogicTests(unittest.TestCase):
         self.assertEqual(payment["amount"], 1200)
         self.assertEqual(fully_paid["members"][0]["debt"], 0)
 
+    def test_new_member_partial_payment_uses_the_selected_plan_price(self):
+        branch = make_branch()
+        branch["plans"].append(
+            {"id": 2, "name": "سه ماهه", "days": 90, "sessions": 48, "price": 2500, "active": True}
+        )
+        created = {
+            "id": 2, "name": "رضا", "phone": "09121111111", "cardId": "1002", "plan": 2,
+            "active": True, "expires": NOW + 90 * logic.DAY_MS, "sessionsLeft": 48, "isGuest": False,
+        }
+        updated, member, payment = logic.create_member(branch, created, 1000, NOW)
+        self.assertEqual(member["plan"], 2)
+        self.assertEqual(member["debt"], 1500)
+        self.assertEqual(payment["amount"], 1000)
+        self.assertEqual(updated["members"][0]["debt"], 1500)
+
     def test_zero_payment_creates_member_without_ledger_row(self):
         branch = make_branch()
         created = {
@@ -126,6 +141,33 @@ class ClubLogicTests(unittest.TestCase):
         self.assertEqual(result["state"], "out")
         self.assertIsNotNone(checked_out["visits"][0]["exit"])
         self.assertEqual(checked_out["members"][0]["sessionsLeft"], 4)
+
+    def test_debt_limit_allows_equal_and_denies_entry_above_it(self):
+        branch = make_branch()
+        branch["members"][0]["debt"] = 1000
+        self.assertIsNone(logic.entry_denial_reason(branch["members"][0], branch, NOW))
+        _, result = logic.enter_member(branch, 1, NOW)
+        self.assertEqual(result["state"], "ok")
+
+        over_limit = make_branch()
+        over_limit["members"][0]["debt"] = 1001
+        updated, result = logic.enter_member(over_limit, 1, NOW)
+        self.assertEqual(result["state"], "denied")
+        self.assertEqual(result["message"], "بدهی بیشتر از سقف مجاز است")
+        self.assertEqual(updated["visits"][0]["kind"], "denied")
+        self.assertEqual(updated["members"][0]["sessionsLeft"], 5)
+
+    def test_missing_debt_limit_defaults_to_two_million(self):
+        branch = make_branch()
+        branch.pop("debtLimit")
+        member = branch["members"][0]
+        member["debt"] = 2_000_000
+        self.assertIsNone(logic.entry_denial_reason(member, branch, NOW))
+        member["debt"] = 2_000_001
+        self.assertEqual(
+            logic.entry_denial_reason(member, branch, NOW),
+            "بدهی بیشتر از سقف مجاز است",
+        )
 
     def test_guest_registration_has_no_name_or_card_code(self):
         branch = make_branch()

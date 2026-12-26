@@ -20,6 +20,7 @@ except ImportError:  # pragma: no cover - standalone desktop application
 
 DAY_MS = 86_400_000
 MAX_SAFE_INTEGER = 2**53 - 1
+DEFAULT_DEBT_LIMIT = 2_000_000
 
 
 def start_of_day(timestamp: int) -> int:
@@ -96,7 +97,7 @@ def entry_denial_reason(member: dict[str, Any], branch: dict[str, Any], now: int
         return "عضویت منقضی شده است"
     if member.get("sessionsLeft", 0) <= 0 and not entered_today(branch, member["id"], now):
         return "جلسه‌های پلن تمام شده است"
-    if member.get("debt", 0) > branch.get("debtLimit", 2_000_000):
+    if member.get("debt", 0) > branch.get("debtLimit", DEFAULT_DEBT_LIMIT):
         return "بدهی بیشتر از سقف مجاز است"
     return None
 
@@ -204,6 +205,17 @@ def _ensure_financial_arrays(branch: dict[str, Any]) -> None:
         branch["adjustments"] = copy.deepcopy(branch.get("legacyAdjustments", []))
 
 
+def calculate_remaining_debt(
+    price: int,
+    paid: int,
+    *,
+    prior_debt: int = 0,
+    discount: int = 0,
+) -> int:
+    """Calculate debt after a payment, including any prior debt and discount."""
+    return max(0, int(prior_debt) + int(price) - int(discount) - int(paid))
+
+
 def create_member(
     branch: dict[str, Any],
     member: dict[str, Any],
@@ -233,7 +245,7 @@ def create_member(
     created = copy.deepcopy(member)
     created["cardId"] = code
     created["isGuest"] = False
-    created["debt"] = max(0, int(plan.get("price", 0)) - paid)
+    created["debt"] = calculate_remaining_debt(int(plan.get("price", 0)), paid)
     updated["members"].insert(0, created)
     payment = None
     if paid:
@@ -278,7 +290,9 @@ def renew_member(
     current = normalize_member(member, updated, now)
     price = int(plan.get("price", 0)) if plan else 0
     actual_discount = min(discount, price)
-    current["debt"] = max(0, int(current.get("debt", 0)) + price - actual_discount - paid)
+    current["debt"] = calculate_remaining_debt(
+        price, paid, prior_debt=int(current.get("debt", 0)), discount=actual_discount
+    )
     if plan:
         valid = start_of_day(current["expires"]) >= start_of_day(now)
         base = current["expires"] if valid else start_of_day(now)
