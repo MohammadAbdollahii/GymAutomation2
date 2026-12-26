@@ -64,6 +64,17 @@ class ClubLogicTests(unittest.TestCase):
         self.assertEqual(payment["amount"], 1000)
         self.assertEqual(updated["members"][0]["debt"], 1500)
 
+    def test_new_member_uses_plan_validity_and_sessions(self):
+        branch = make_branch()
+        created = {
+            "id": 0, "name": "رضا", "phone": "09121111111", "cardId": "1002", "plan": 1,
+            "active": True, "expires": NOW + logic.DAY_MS, "sessionsLeft": 1, "isGuest": False,
+        }
+        _, member, _ = logic.create_member(branch, created, 0, NOW)
+        self.assertEqual(member["id"], 2)
+        self.assertEqual(member["expires"], logic.start_of_day(NOW) + 30 * logic.DAY_MS)
+        self.assertEqual(member["sessionsLeft"], 16)
+
     def test_new_member_discount_reduces_debt_and_is_recorded(self):
         branch = make_branch()
         created = {
@@ -110,6 +121,21 @@ class ClubLogicTests(unittest.TestCase):
         self.assertEqual(member["expires"], NOW + 40 * logic.DAY_MS)
         self.assertEqual(payment["amount"], 900)
         self.assertEqual(payment["discount"], 100)
+
+    def test_plan_change_uses_renewal_payment_debt_and_remaining_membership(self):
+        branch = make_branch()
+        branch["plans"].append(
+            {"id": 2, "name": "سه ماهه", "days": 90, "sessions": 48, "price": 2500, "active": True}
+        )
+        original_expires = branch["members"][0]["expires"]
+        updated, payment = logic.renew_member(branch, 1, 2, 1000, 250, NOW)
+        member = updated["members"][0]
+        self.assertEqual(member["plan"], 2)
+        self.assertEqual(member["debt"], 1350)
+        self.assertEqual(member["sessionsLeft"], 53)
+        self.assertEqual(member["expires"], original_expires + 90 * logic.DAY_MS)
+        self.assertEqual(payment["amount"], 1000)
+        self.assertEqual(payment["discount"], 250)
 
     def test_debt_only_payment_does_not_create_a_plan(self):
         branch = make_branch()

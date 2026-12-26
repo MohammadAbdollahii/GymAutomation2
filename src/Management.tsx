@@ -22,6 +22,7 @@ import {
   adjustMember,
   absentMembers,
   checkOut,
+  createMember,
   daysLeft,
   financialRecords,
   insideMembers,
@@ -41,6 +42,34 @@ import { AddButton, BarChart, KpiGrid, LineChart, StatusBadge, Table, type Table
 
 function nextId(rows: { id: number }[]) {
   return rows.reduce((max, row) => Math.max(max, row.id), 0) + 1;
+}
+
+function parseAmount(value: string): number | null {
+  const normalized = digits(value).trim();
+  if (!/^\d+$/.test(normalized)) return null;
+  const parsed = Number(normalized);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function discountFor(price: number, value: number, unit: "amount" | "percent"): number {
+  const amount = unit === "percent" ? Math.round(price * value / 100) : value;
+  return Math.max(0, Math.min(price, amount));
+}
+
+function blankMember(branch: Branch): Member {
+  const plan = branch.plans.find((row) => row.active) ?? branch.plans[0];
+  return {
+    id: 0,
+    name: "",
+    phone: "",
+    cardId: "",
+    plan: plan?.id ?? 0,
+    active: true,
+    expires: plan ? startOfDay() + plan.days * DAY : startOfDay() - DAY,
+    sessionsLeft: plan?.sessions ?? 0,
+    debt: 0,
+    isGuest: false,
+  };
 }
 
 /** CSV exports use Latin clock values, as the old Excel reports did. */
@@ -130,52 +159,98 @@ function Summary({ club, department, branch, navigate, updateBranch }: Workspace
 }
 
 function MemberEditor({ branch, updateBranch, member, close }: BranchActions & { member: Member; close: () => void }) {
+  const isNew = member.id === 0;
+  const initialDays = daysLeft(member);
   const [editing, setEditing] = useState(member);
+  const [days, setDays] = useState(String(initialDays));
   const [error, setError] = useState("");
+  const [discount, setDiscount] = useState("0");
+  const [unit, setUnit] = useState<"amount" | "percent">("amount");
+  const initialPlan = branch.plans.find((row) => row.id === member.plan);
+  const [paid, setPaid] = useState(() => String(isNew ? initialPlan?.price ?? 0 : member.debt));
+  const [paidTouched, setPaidTouched] = useState(false);
   const photoInput = useRef<HTMLInputElement>(null);
   const regular = branch.members.filter((row) => !row.isGuest);
-  const isNew = member.id === 0;
+  const selectedPlan = branch.plans.find((row) => row.id === editing.plan) ?? null;
+  const price = selectedPlan?.price ?? 0;
+  const discountValue = parseAmount(discount) ?? 0;
+  const paidValue = parseAmount(paid) ?? 0;
+  const discountAmount = discountFor(price, discountValue, unit);
+  const effective = Math.max(0, price - discountAmount);
+  const projectedDebt = Math.max(0, price - discountAmount - paidValue);
+
+  useEffect(() => {
+    if (isNew && !paidTouched) setPaid(String(effective));
+  }, [effective, isNew, paidTouched]);
+
   const save = (event: FormEvent) => {
     event.preventDefault();
     const name = editing.name.trim();
-    const cardId = editing.cardId.trim();
+    const cardId = normalizeCardId(editing.cardId.trim());
     const phone = digits(editing.phone.trim());
     if (!name) return setError("نام را وارد کنید.");
     if (!cardId) return setError("شماره کارت را وارد کنید تا پذیرش با کد ممکن باشد.");
     if (phone && !/^09\d{9}$/.test(phone)) return setError("شماره همراه باید ۱۱ رقم و با ۰۹ شروع شود.");
-    if (regular.some((row) => row.id !== editing.id && normalizeCardId(row.cardId) === normalizeCardId(cardId))) return setError("این شماره کارت برای عضو دیگری ثبت شده است.");
-    const desiredDays = Math.max(0, daysLeft(editing));
-    const expiry = startOfDay() + desiredDays * DAY;
-    if (![editing.sessionsLeft, editing.debt, desiredDays, expiry].every((value) => Number.isSafeInteger(value) && value >= 0)) {
-      return setError("مقادیر جلسات، بدهی و مدت اعتبار باید اعداد صحیح و در محدوده معتبر باشند.");
+    if (regular.some((row) => row.id !== editing.id && normalizeCardId(row.cardId) === cardId)) return setError("این شماره کارت برای عضو دیگری ثبت شده است.");
+    try {
+      if (isNew) {
+        const paidNumber = parseAmount(paid);
+        const discountNumber = parseAmount(discount);
+        if (paidNumber === null || discountNumber === null) {
+          setError("مبلغ و تخفیف باید اعداد صحیح و غیر منفی باشند.");
+          return;
+        }
+        if (unit === "percent" && discountNumber > 100) {
+          setError("تخفیف درصدی نمی‌تواند بیشتر از ۱۰۰ باشد.");
+          return;
+        }
+        const created = createMember(
+          branch,
+          { ...editing, name, phone, cardId, isGuest: false },
+          paidNumber,
+          discountFor(price, discountNumber, unit),
+        );
+        updateBranch(created.branch, created.payment ? "عضو جدید و پرداخت ثبت شد." : "عضو جدید ثبت شد.");
+      } else {
+        const dayText = digits(days).trim();
+        if (!/^-?\d+$/.test(dayText)) {
+          setError("روز باقی‌مانده باید عدد صحیح باشد.");
+          return;
+        }
+        const dayValue = Number(dayText);
+        if (
+          ![editing.sessionsLeft, editing.debt, dayValue].every((value) => Number.isSafeInteger(value))
+          || editing.sessionsLeft < 0
+          || editing.debt < 0
+          || !Number.isSafeInteger(startOfDay() + dayValue * DAY)
+          || (dayValue < 0 && dayValue !== initialDays)
+        ) {
+          setError("مقادیر جلسات، بدهی و مدت اعتبار معتبر نیستند.");
+          return;
+        }
+        const changes: { sessions?: number; days?: number; debt?: number } = {
+          sessions: editing.sessionsLeft,
+          debt: editing.debt,
+        };
+        // Keep an already expired member expired unless the receptionist explicitly changes its days.
+        if (dayValue !== initialDays) changes.days = dayValue;
+        const adjusted = adjustMember(branch, member.id, changes);
+        const adjustedMember = adjusted.branch.members.find((row) => row.id === member.id);
+        if (!adjustedMember) throw Error("عضو پیدا نشد.");
+        const basic = { ...adjustedMember, name, phone, cardId, active: editing.active };
+        if (editing.photo) basic.photo = editing.photo;
+        else delete basic.photo;
+        updateBranch({
+          ...adjusted.branch,
+          members: adjusted.branch.members.map((row) => row.id === member.id ? basic : row),
+        }, adjusted.changes.length ? "ذخیره شد و اصلاح دستی ثبت شد." : "اطلاعات عضو ذخیره شد.");
+      }
+      close();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ثبت عضو انجام نشد.");
     }
-    if (isNew) {
-      const created: Member = {
-        ...editing,
-        id: nextId(branch.members),
-        name,
-        phone,
-        cardId,
-        isGuest: false,
-        expires: desiredDays > 0 ? expiry : startOfDay() - DAY,
-      };
-      updateBranch({ members: [created, ...branch.members] }, "عضو جدید ثبت شد.");
-    } else {
-      const changes: { sessions?: number; days?: number; debt?: number } = {
-        sessions: editing.sessionsLeft,
-        debt: editing.debt,
-      };
-      // Do not turn an expired member into a current member just by editing their name.
-      if (editing.expires !== member.expires) changes.days = desiredDays;
-      const adjusted = adjustMember(branch, editing.id, changes);
-      const basic = { ...editing, name, phone, cardId, isGuest: false };
-      updateBranch({
-        ...adjusted.branch,
-        members: adjusted.branch.members.map((row) => row.id === editing.id ? basic : row),
-      }, adjusted.changes.length ? "ذخیره شد و اصلاح دستی ثبت شد." : "اطلاعات عضو ذخیره شد.");
-    }
-    close();
   };
+
   const choosePhoto = async (file?: File) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) return setError("فایل انتخاب‌شده تصویر نیست.");
@@ -190,6 +265,7 @@ function MemberEditor({ branch, updateBranch, member, close }: BranchActions & {
   const numeric = (key: "sessionsLeft" | "debt", value: string) => {
     if (/^\d*$/.test(digits(value))) setEditing({ ...editing, [key]: Number(digits(value)) });
   };
+
   return (
     <Dialog title={isNew ? "عضو جدید" : "ویرایش عضو"} close={close}>
       <form onSubmit={save} className="space-y-4">
@@ -199,16 +275,61 @@ function MemberEditor({ branch, updateBranch, member, close }: BranchActions & {
           <TextField label="شماره کارت / کد عضویت" value={editing.cardId} onChange={(cardId) => setEditing({ ...editing, cardId })} />
           <label className="text-field">
             <span className="field-label">پلن عضویت</span>
-            <select value={editing.plan} onChange={(event) => setEditing({ ...editing, plan: Number(event.target.value) })}>
+            <select
+              value={editing.plan}
+              disabled={!isNew}
+              title={!isNew ? "برای تغییر پلن از تمدید و پرداخت استفاده کنید." : undefined}
+              onChange={(event) => {
+                const planId = Number(event.target.value);
+                const selected = branch.plans.find((row) => row.id === planId);
+                setEditing({
+                  ...editing,
+                  plan: planId,
+                  ...(selected ? { expires: startOfDay() + selected.days * DAY, sessionsLeft: selected.sessions } : {}),
+                });
+                setDays(String(selected?.days ?? 0));
+                setDiscount("0");
+                setUnit("amount");
+                setPaidTouched(false);
+                setPaid(String(selected?.price ?? 0));
+              }}
+            >
               {branch.plans.filter((plan) => plan.active || plan.id === editing.plan).map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
             </select>
           </label>
-          <TextField label="روز باقی‌مانده" numeric value={String(Math.max(0, daysLeft(editing)))} onChange={(value) => {
-            if (/^\d*$/.test(digits(value))) setEditing({ ...editing, expires: startOfDay() + Number(digits(value)) * DAY });
-          }} />
-          <TextField label="جلسه باقی‌مانده" numeric value={String(editing.sessionsLeft)} onChange={(value) => numeric("sessionsLeft", value)} />
-          <TextField label="بدهی (تومان)" numeric value={String(editing.debt)} onChange={(value) => numeric("debt", value)} />
+          {!isNew && <p className="muted text-sm sm:col-span-2">برای تغییر پلن عضو موجود، از عملیات «تمدید و پرداخت» استفاده کنید.</p>}
+          <TextField
+            label="روز باقی‌مانده"
+            numeric
+            signed={!isNew}
+            readOnly={isNew}
+            value={days}
+            onChange={(value) => {
+              const normalized = digits(value).trim();
+              if (normalized === "" || normalized === "-" || /^-?\d+$/.test(normalized)) setDays(normalized);
+            }}
+          />
+          <TextField label="جلسه باقی‌مانده" numeric readOnly={isNew} value={String(editing.sessionsLeft)} onChange={(value) => numeric("sessionsLeft", value)} />
+          {!isNew && <TextField label="بدهی (تومان)" numeric value={String(editing.debt)} onChange={(value) => numeric("debt", value)} />}
         </div>
+        {isNew && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <TextField label="تخفیف" numeric value={discount} onChange={(value) => { setDiscount(value); setPaidTouched(false); }} />
+              <label className="text-field">
+                <span className="field-label">واحد تخفیف</span>
+                <select value={unit} onChange={(event) => { setUnit(event.target.value as "amount" | "percent"); setDiscount("0"); setPaidTouched(false); }}>
+                  <option value="amount">تومان</option>
+                  <option value="percent">درصد</option>
+                </select>
+              </label>
+            </div>
+            <TextField label="مبلغ پرداختی (تومان)" numeric value={paid} onChange={(value) => { setPaid(value); setPaidTouched(true); }} />
+            <p className="muted text-sm">
+              قیمت پلن: {money(price)} — تخفیف: {money(discountAmount)} — قابل پرداخت: {money(effective)} — بدهی پس از ثبت: {money(projectedDebt)}
+            </p>
+          </>
+        )}
         <div className="member-photo-editor">
           <div className="member-photo-preview">
             {editing.photo ? <img src={editing.photo} alt="عکس عضو" /> : <UsersRound size={32} />}
@@ -244,19 +365,19 @@ function RenewDialog({ branch, updateBranch, member, close }: BranchActions & { 
   const [error, setError] = useState("");
   const plan = branch.plans.find((row) => row.id === planId) ?? null;
   const price = plan?.price ?? 0;
-  const discountAmount = Math.min(price, unit === "percent" ? Math.round(price * (Number(digits(discount)) || 0) / 100) : Number(digits(discount)) || 0);
-  const effective = price - discountAmount;
+  const discountAmount = plan ? discountFor(price, parseAmount(discount) ?? 0, unit) : 0;
+  const effective = Math.max(0, price - discountAmount);
   useEffect(() => {
     if (!paidTouched) setPaid(String(plan ? effective : member.debt));
   }, [plan, effective, member.debt, paidTouched]);
   const save = (event: FormEvent) => {
     event.preventDefault();
-    const discountValue = Number(digits(discount)) || 0;
-    const paidValue = Number(digits(paid)) || 0;
-    if (![discountValue, paidValue].every((value) => Number.isSafeInteger(value) && value >= 0)) return setError("مبلغ و تخفیف باید اعداد صحیح و غیر منفی باشند.");
+    const discountValue = parseAmount(discount);
+    const paidValue = parseAmount(paid);
+    if (discountValue === null || paidValue === null) return setError("مبلغ و تخفیف باید اعداد صحیح و غیر منفی باشند.");
     if (unit === "percent" && discountValue > 100) return setError("تخفیف درصدی نمی‌تواند بیشتر از ۱۰۰ باشد.");
     try {
-      const renewed = renewMember(branch, member.id, planId, paidValue, discountAmount);
+      const renewed = renewMember(branch, member.id, planId, paidValue, plan ? discountFor(price, discountValue, unit) : 0);
       updateBranch(renewed.branch, "تمدید عضویت و پرداخت ثبت شد.");
       close();
     } catch (cause) {
@@ -348,7 +469,7 @@ function Members({ branch, updateBranch }: Workspace) {
     <>
       <div className="table-controls">
         <Heading title="اعضا" icon={UsersRound} description="اطلاعات کارت، پلن، جلسات و بدهی هر عضو را مدیریت کنید." />
-        <AddButton label="عضو جدید" open={() => setEditing({ id: 0, name: "", phone: "", cardId: "", plan: branch.plans[0]?.id ?? 0, active: true, expires: startOfDay() - DAY, sessionsLeft: 0, debt: 0, isGuest: false })} />
+        <AddButton label="عضو جدید" open={() => setEditing(blankMember(branch))} />
       </div>
       <div className="table-controls">
         <label className="search"><Search size={19} /><input type="search" aria-label="جستجوی اعضا" placeholder="جستجوی نام، تلفن یا کد کارت" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
