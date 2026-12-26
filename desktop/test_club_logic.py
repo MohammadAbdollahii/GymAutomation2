@@ -28,6 +28,38 @@ def make_branch():
 
 
 class ClubLogicTests(unittest.TestCase):
+    def test_new_member_payment_calculates_debt_and_records_payment(self):
+        branch = make_branch()
+        created = {
+            "id": 2, "name": "رضا", "phone": "09121111111", "cardId": "۱۰۰۲", "plan": 1,
+            "active": True, "expires": NOW + 30 * logic.DAY_MS, "sessionsLeft": 16, "isGuest": False,
+        }
+        updated, member, payment = logic.create_member(branch, created, 400, NOW)
+        self.assertEqual(member["debt"], 600)
+        self.assertEqual(member["cardId"], "1002")
+        self.assertEqual(payment["member"], 2)
+        self.assertEqual(payment["amount"], 400)
+        self.assertEqual(payment["discount"], 0)
+        self.assertEqual(updated["payments"], [payment])
+        self.assertEqual(len(branch["members"]), 1)
+        self.assertEqual(branch["payments"], [])
+
+        fully_paid, member, payment = logic.create_member(branch, created, 1200, NOW)
+        self.assertEqual(member["debt"], 0)
+        self.assertEqual(payment["amount"], 1200)
+        self.assertEqual(fully_paid["members"][0]["debt"], 0)
+
+    def test_zero_payment_creates_member_without_ledger_row(self):
+        branch = make_branch()
+        created = {
+            "id": 2, "name": "رضا", "phone": "09121111111", "cardId": "1002", "plan": 1,
+            "active": True, "expires": NOW + 30 * logic.DAY_MS, "sessionsLeft": 16, "isGuest": False,
+        }
+        updated, member, payment = logic.create_member(branch, created, 0, NOW)
+        self.assertEqual(member["debt"], 1000)
+        self.assertIsNone(payment)
+        self.assertEqual(updated["payments"], [])
+
     def test_renewal_updates_membership_and_payment_without_mutating_input(self):
         branch = make_branch()
         before = copy.deepcopy(branch)
