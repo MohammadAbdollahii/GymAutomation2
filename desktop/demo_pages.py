@@ -1130,9 +1130,14 @@ class DemoPage(QFrame):
         controls.addWidget(action("خروجی CSV", download, glyph="Download"))
         self.body.addLayout(controls)
         if is_visits:
-            date_height = max(38, start_field.sizeHint().height(), end_field.sizeHint().height())
-            start_field.setFixedHeight(date_height)
-            end_field.setFixedHeight(date_height)
+            # Match the date input/calendar row, not the label above the field.
+            date_height = max(
+                38,
+                start_field.edit.sizeHint().height(),
+                end_field.edit.sizeHint().height(),
+                start_field.calendar_button.height(),
+                end_field.calendar_button.height(),
+            )
             range_actions = box(horizontal=True, gap=10)
             range_actions.addWidget(action(
                 "نمایش", apply_range, primary=True, width=110, height=date_height,
