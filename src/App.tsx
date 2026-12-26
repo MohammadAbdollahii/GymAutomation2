@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
   CalendarDays,
@@ -31,7 +31,7 @@ import panther from "../desktop/padra/assets/padra.svg?inline";
 import portrait from "../desktop/padra/assets/portrait.webp";
 import desktopSource from "../Padra-PySide6.zip?url&inline";
 import { clubKey, loadClub, type Page, type Tab, type Workspace } from "./club";
-import { sectionNames, starterPassword, verifyPassword, type Department, type Section } from "./password";
+import { hasRecovery, recoverPassword, requirements, sectionNames, starterPassword, verifyPassword, type Department, type Section } from "./password";
 import { Actions, Dialog, TextField } from "./UI";
 import { PasswordField, Security } from "./Security";
 import { Preferences } from "./Preferences";
@@ -133,51 +133,126 @@ function Today() {
 }
 
 function AccessDialog({ target, unlock, close }: { target: Section; unlock: () => void; close: () => void }) {
+  const [mode, setMode] = useState<"password" | "recovery">("password");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failures, setFailures] = useState(0);
+  const [locked, setLocked] = useState(false);
+  const lockTimer = useRef<number | undefined>(undefined);
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [recoveryError, setRecoveryError] = useState("");
+  const [recoveredCode, setRecoveredCode] = useState("");
+
+  useEffect(() => () => window.clearTimeout(lockTimer.current), []);
+
+  const registerFailure = (message: string) => {
+    const next = failures + 1;
+    setFailures(next);
+    if (next >= 5) {
+      setLocked(true);
+      setError("تعداد تلاش‌ها زیاد بود. ۳۰ ثانیه صبر کنید.");
+      setRecoveryError("تعداد تلاش‌ها زیاد بود. ۳۰ ثانیه صبر کنید.");
+      lockTimer.current = window.setTimeout(() => {
+        setLocked(false);
+        setFailures(0);
+        setError("");
+        setRecoveryError("");
+      }, 30_000);
+    } else {
+      setError(message);
+      setRecoveryError(message);
+    }
+  };
+
+  const submitPassword = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || locked) return;
+    setBusy(true);
+    try {
+      if (await verifyPassword(target, password)) unlock();
+      else registerFailure("رمز عبور وارد شده درست نیست.");
+    } catch {
+      setError("امکان بررسی رمز عبور در این مرورگر وجود ندارد.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitRecovery = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || locked) return;
+    if (!recoveryCode.trim()) return setRecoveryError("کلید بازیابی را وارد کنید.");
+    if (newPassword !== confirmPassword) return setRecoveryError("رمز جدید و تکرار آن یکسان نیستند.");
+    if (!requirements.every(({ test }) => test(newPassword))) return setRecoveryError("رمز جدید باید همه شرایط رمز عبور را داشته باشد.");
+    setBusy(true);
+    setRecoveryError("");
+    try {
+      const fresh = await recoverPassword(target, recoveryCode, newPassword);
+      setRecoveredCode(fresh);
+    } catch (cause) {
+      registerFailure(cause instanceof Error ? cause.message : "بازیابی انجام نشد.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Dialog close={close} title={`ورود به ${sectionNames[target]}`}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (busy) return;
-          setBusy(true);
-          try {
-            if (await verifyPassword(target, password)) unlock();
-            else setError("رمز عبور وارد شده درست نیست.");
-          } catch {
-            setError("امکان بررسی رمز عبور در این مرورگر وجود ندارد.");
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <PasswordField
-          label="رمز عبور"
-          current
-          value={password}
-          error={error}
-          visible={show}
-          onReveal={() => setShow(!show)}
-          onChange={(value) => {
-            setError("");
-            setPassword(value);
-          }}
-        />
-        <p className="muted text-sm mt-3">
-          رمز اولیه در پیش‌نمایش: <bdi>{starterPassword}</bdi>
-        </p>
-        <div className="actions">
-          <button type="submit" className="btn primary" disabled={busy}>
-            <LockKeyhole size={17} /> ورود
-          </button>
-          <button type="button" className="btn secondary" onClick={close}>
-            انصراف
-          </button>
+    <Dialog close={close} title={mode === "password" ? `ورود به ${sectionNames[target]}` : `بازیابی رمز ${sectionNames[target]}`}>
+      {recoveredCode ? (
+        <div className="space-y-4">
+          <p className="muted">رمز جدید ساخته شد. کلید بازیابی تازه را یادداشت کنید؛ کلید قبلی باطل شده است.</p>
+          <div className="recovery-code" dir="ltr">{recoveredCode}</div>
+          <div className="actions">
+            <button className="btn primary" onClick={unlock}><LockKeyhole size={17} /> ورود</button>
+            <button className="btn secondary" onClick={close}>بستن</button>
+          </div>
         </div>
-      </form>
+      ) : mode === "password" ? (
+        <form onSubmit={submitPassword}>
+          <PasswordField
+            label="رمز عبور"
+            current
+            value={password}
+            error={error}
+            visible={show}
+            onReveal={() => setShow(!show)}
+            onChange={(value) => {
+              setError("");
+              setPassword(value);
+            }}
+          />
+          <p className="muted text-sm mt-3">رمز اولیه در پیش‌نمایش: <bdi>{starterPassword}</bdi></p>
+          {hasRecovery(target) && (
+            <button type="button" className="recovery-link" onClick={() => { setMode("recovery"); setError(""); }}>
+              رمز را فراموش کرده‌اید؟
+            </button>
+          )}
+          <div className="actions">
+            <button type="submit" className="btn primary" disabled={busy || locked}>
+              <LockKeyhole size={17} /> {locked ? "۳۰ ثانیه صبر کنید" : "ورود"}
+            </button>
+            <button type="button" className="btn secondary" onClick={close}>انصراف</button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={submitRecovery} className="space-y-4">
+          <p className="muted text-sm">با کلید بازیابی، رمز این بخش را عوض کنید؛ اطلاعات باشگاه پاک نمی‌شود.</p>
+          <TextField label="کلید بازیابی" value={recoveryCode} onChange={(value) => { setRecoveryCode(value); setRecoveryError(""); }} />
+          <PasswordField label="رمز جدید" value={newPassword} visible={showNew} onReveal={() => setShowNew(!showNew)} onChange={(value) => { setNewPassword(value); setRecoveryError(""); }} />
+          <PasswordField label="تکرار رمز جدید" value={confirmPassword} visible={showConfirm} onReveal={() => setShowConfirm(!showConfirm)} onChange={(value) => { setConfirmPassword(value); setRecoveryError(""); }} />
+          {recoveryError && <p className="field-error" role="alert">{recoveryError}</p>}
+          <div className="actions">
+            <button type="submit" className="btn primary" disabled={busy || locked}>{busy ? "در حال بررسی..." : "بازیابی رمز"}</button>
+            <button type="button" className="btn secondary" onClick={() => { setMode("password"); setRecoveryError(""); }}>بازگشت به ورود</button>
+          </div>
+        </form>
+      )}
     </Dialog>
   );
 }
@@ -275,6 +350,13 @@ export default function App() {
     setClub((old) => ({ ...old, ...patch }));
     notify(message);
   };
+  const updateBranch: Workspace["updateBranch"] = (patch, message = "تغییرات ذخیره شد.") => {
+    setClub((old) => ({
+      ...old,
+      [department]: { ...old[department], ...patch },
+    }));
+    notify(message);
+  };
   const workspace: Workspace = {
     club,
     department,
@@ -282,7 +364,7 @@ export default function App() {
     updateClub,
     notify,
     navigate,
-    updateBranch: (patch, message) => updateClub({ [department]: { ...club[department], ...patch } }, message),
+    updateBranch,
   };
   const closeModal = () => setModal(null);
   return (
@@ -290,7 +372,7 @@ export default function App() {
       {drawer && <button className="drawer-overlay" onClick={() => setDrawer(false)} aria-label="بستن منو" />}
       <aside className="sidebar" aria-label="منوی باشگاه">
         <div className="brand" dir="ltr" aria-label="Padra Gym">
-          <img src={panther} alt="" />
+          <img src={club.logo || panther} alt="" />
           <span>
             PADRA <em>GYM</em>
           </span>

@@ -32,11 +32,11 @@ ASSETS = ROOT / "assets"
 STYLE = (ROOT / "theme.qss").read_text(encoding="utf-8")
 ICONS = json.loads((ASSETS / "icons.json").read_text(encoding="utf-8"))
 GOLD = "#D6A629"
-GOLD_BRIGHT = "#F3C94F"
+GOLD_LIGHT = "#F3C94F"
 INK = "#242016"
 TEXT = "#F5F5F5"
 MUTED = "#A5A5AD"
-ERROR = "#E5797E"
+ERROR = GOLD_LIGHT
 RTL = Qt.LayoutDirection.RightToLeft
 ALIGN = Qt.AlignmentFlag
 
@@ -280,7 +280,7 @@ class SecretField(QFrame):
         self.setFixedHeight(52)
         self.invalid = False
         inner = box(self, horizontal=True, margins=(5, 1, 15, 1))
-        self.lock = Icon("LockKeyhole", 19, "#8A8A92")
+        self.lock = Icon("LockKeyhole", 19, "#A5A5AD")
         self.edit = QLineEdit()
         self.edit.setObjectName("secret")
         self.edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -325,7 +325,7 @@ class SecretField(QFrame):
         self.setProperty("state", "error" if invalid else "active" if active else "idle")
         self.style().unpolish(self)
         self.style().polish(self)
-        self.lock.display("LockKeyhole", GOLD if active else "#8A8A92")
+        self.lock.display("LockKeyhole", GOLD if active else "#A5A5AD")
         self.update()
 
     def _reveal(self, show):

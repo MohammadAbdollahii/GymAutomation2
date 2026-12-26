@@ -175,7 +175,7 @@ class DemoPage(QFrame):
         grid.setStyleSheet("""
             QTableWidget { background: #17171C; color: #F5F5F5; border: none; }
             QHeaderView::section { border: none; background: #24242B; color: #A5A5AD; }
-            QTableWidget::item { border-bottom: 1px solid #24242B; }
+            QTableWidget::item { border-bottom: 1px solid #34343D; }
         """)
         for i, row in enumerate(rows):
             for j, value in enumerate(row):

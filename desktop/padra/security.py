@@ -92,14 +92,14 @@ class Guide(QFrame):
     def evaluate(self, password):
         result = checks(password)
         for (icon, label), passed in zip(self.criteria, result):
-            icon.display("CircleCheck", GOLD if passed else "#8A8A92")
+            icon.display("CircleCheck", GOLD if passed else "#A5A5AD")
             label.tint(TEXT if passed else "#A5A5AD")
         score = max(1, sum(result)) if password else 0
-        color = (MUTED, "#E5797E", "#F0B84A", "#F3C94F", GOLD)[score]
+        color = (MUTED, "#A5A5AD", "#D6A629", "#F3C94F", GOLD)[score]
         self.level.setText(("وارد نشده", "ضعیف", "متوسط", "خوب", "قوی")[score])
         self.level.tint(color)
         for index, bar in enumerate(self.bars):
-            fill = color if index < score else "#34343C"
+            fill = color if index < score else "#45454F"
             bar.setStyleSheet(f"background: {fill}; border-radius: 3px;")
 
     def set_spacing(self, x, y, gap, scale):
@@ -196,7 +196,7 @@ class SecurityPanel(QFrame):
         row = box(horizontal=True, gap=14)
         self.save = Button("ذخیره تغییرات", "Save", "primary", weight=760, icon_size=19)
         self.save.clicked.connect(self.submit)
-        self.cancel = Button("انصراف", color="#D0D0D6")
+        self.cancel = Button("انصراف", color="#F5F5F5")
         self.cancel.clicked.connect(self.clear)
         row.addWidget(self.save)
         row.addWidget(self.cancel)

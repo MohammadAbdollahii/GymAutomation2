@@ -17,12 +17,16 @@ import {
 import shield from "../desktop/padra/assets/security.webp";
 import {
   changePassword,
+  createRecoveryCode,
+  hasRecovery,
   requirements,
   sectionNames,
   suggestPassword,
+  verifyPassword,
   type Department,
   type Section,
 } from "./password";
+import { Dialog } from "./UI";
 
 const sections = [
   { id: "men", icon: Mars },
@@ -184,6 +188,91 @@ const fields = ["رمز عبور فعلی", "رمز عبور جدید", "تکر�
 const empty = ["", "", ""];
 const hidden = [false, false, false];
 
+function RecoverySettings({ section, notify }: { section: Section; notify: (text: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [exists, setExists] = useState(() => hasRecovery(section));
+  const [pin, setPin] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setExists(hasRecovery(section));
+    setOpen(false);
+    setCode("");
+    setError("");
+  }, [section]);
+
+  const generate = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (!(await verifyPassword("accounts", pin))) {
+        setError("رمز حساب و کتاب درست نیست.");
+        return;
+      }
+      const fresh = await createRecoveryCode(section);
+      setCode(fresh);
+      setExists(true);
+      setPin("");
+      notify(`کلید بازیابی ${sectionNames[section]} ساخته شد.`);
+    } catch {
+      setError("ساخت کلید بازیابی انجام نشد.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel recovery-settings page-in">
+      <div className="panel-heading">
+        <div className="heading-icon"><KeyRound /></div>
+        <div>
+          <h2>کلید بازیابی رمز</h2>
+          <p>اگر رمز {sectionNames[section]} را فراموش کردید، با این کلید رمز تازه بسازید؛ داده‌های باشگاه دست‌نخورده می‌مانند.</p>
+        </div>
+      </div>
+      <div className="recovery-status">
+        <span className="status-pill">{exists ? "کلید بازیابی ساخته شده است" : "هنوز کلید بازیابی ساخته نشده است"}</span>
+        <button className="btn secondary" onClick={() => { setOpen(true); setCode(""); setError(""); }}>
+          <KeyRound size={18} /> ساخت کلید بازیابی جدید
+        </button>
+      </div>
+      {open && (
+        <Dialog title={`بازیابی رمز ${sectionNames[section]}`} close={() => !busy && setOpen(false)}>
+          {code ? (
+            <div className="space-y-4">
+              <p className="muted">این کلید فقط یک بار نمایش داده می‌شود. آن را یادداشت کنید؛ کلید قبلی باطل شد.</p>
+              <div className="recovery-code" dir="ltr">{code}</div>
+              <button className="btn primary w-full" onClick={() => setOpen(false)}>ذخیره کرده‌ام</button>
+            </div>
+          ) : (
+            <form onSubmit={generate} className="space-y-4">
+              <p className="muted text-sm">برای ساخت کلید جدید، رمز حساب و کتاب (مدیریت) لازم است.</p>
+              <PasswordField
+                label="رمز حساب و کتاب"
+                current
+                value={pin}
+                visible={visible}
+                error={error}
+                onReveal={() => setVisible(!visible)}
+                onChange={(value) => { setPin(value); setError(""); }}
+              />
+              <div className="actions">
+                <button className="btn primary" type="submit" disabled={busy}>{busy ? "در حال ساخت..." : "ساخت کلید"}</button>
+                <button className="btn secondary" type="button" onClick={() => setOpen(false)}>انصراف</button>
+              </div>
+            </form>
+          )}
+        </Dialog>
+      )}
+    </section>
+  );
+}
+
 export function Security({ department, notify }: { department: Department; notify: (text: string) => void }) {
   const [selected, setSelected] = useState<Section>(department);
   const [passwords, setPasswords] = useState(empty);
@@ -191,7 +280,12 @@ export function Security({ department, notify }: { department: Department; notif
   const [errors, setErrors] = useState(empty);
   const [isGenerated, setGenerated] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [failures, setFailures] = useState(0);
+  const [locked, setLocked] = useState(false);
+  const lockTimer = useRef<number | undefined>(undefined);
   const form = useRef<HTMLFormElement>(null);
+
+  useEffect(() => () => window.clearTimeout(lockTimer.current), []);
 
   const clear = () => {
     setPasswords(empty);
@@ -214,9 +308,25 @@ export function Security({ department, notify }: { department: Department; notif
     requestAnimationFrame(() => form.current?.querySelectorAll("input")[first]?.focus());
   }
 
+  function registerFailure() {
+    const next = failures + 1;
+    setFailures(next);
+    if (next >= 5) {
+      setLocked(true);
+      setErrors(["تعداد تلاش‌ها زیاد بود. ۳۰ ثانیه صبر کنید.", "", ""]);
+      lockTimer.current = window.setTimeout(() => {
+        setLocked(false);
+        setFailures(0);
+        setErrors(empty);
+      }, 30_000);
+    } else {
+      showErrors(["رمز فعلی درست نیست. برای رمز اولیه، راهنما را ببینید.", "", ""]);
+    }
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || locked) return;
     const [current, next, confirm] = passwords;
     const messages = fields.map((field, i) => (passwords[i] ? "" : `${field} را وارد کنید.`));
     if (next && !requirements.every(({ test }) => test(next)))
@@ -228,10 +338,11 @@ export function Security({ department, notify }: { department: Department; notif
     setSaving(true);
     try {
       if (await changePassword(selected, current, next)) {
+        setFailures(0);
         clear();
         notify(`رمز عبور ${sectionNames[selected]} تغییر کرد.`);
       } else {
-        showErrors(["رمز فعلی درست نیست. برای رمز اولیه، راهنما را ببینید.", "", ""]);
+        registerFailure();
       }
     } catch {
       showErrors(["مرورگر اجازه ذخیره امن رمز را نداد.", "", ""]);
@@ -241,6 +352,7 @@ export function Security({ department, notify }: { department: Department; notif
   }
 
   return (
+    <>
     <form ref={form} className="security-layout page-in" onSubmit={save} noValidate>
       <fieldset disabled={saving} className="password-editor panel">
         <div className="panel-heading">
@@ -292,8 +404,8 @@ export function Security({ department, notify }: { department: Department; notif
           ))}
         </div>
         <div className="actions">
-          <button type="submit" className="btn primary">
-            <Save size={19} /> {saving ? "در حال ذخیره..." : "ذخیره تغییرات"}
+          <button type="submit" className="btn primary" disabled={saving || locked}>
+            <Save size={19} /> {locked ? "۳۰ ثانیه صبر کنید" : saving ? "در حال ذخیره..." : "ذخیره تغییرات"}
           </button>
           <button type="button" className="btn secondary" onClick={clear}>
             انصراف
@@ -302,5 +414,7 @@ export function Security({ department, notify }: { department: Department; notif
       </fieldset>
       <PasswordGuide key={selected} password={passwords[1]} invalid={!!errors[1]} />
     </form>
+    <RecoverySettings section={selected} notify={notify} />
+    </>
   );
 }

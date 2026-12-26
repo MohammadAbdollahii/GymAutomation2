@@ -93,7 +93,7 @@ class Sidebar(QFrame):
         logo.addStretch()
         logo.addWidget(Icon("logo", 33, width=62))
         self.wordmark = QLabel(
-            f'<span style="color:#ffffff">PADRA</span> <span style="color:{GOLD}">GYM</span>'
+            f'<span style="color:#F5F5F5">PADRA</span> <span style="color:{GOLD}">GYM</span>'
         )
         logo.addWidget(self.wordmark)
         logo.addStretch()
@@ -122,7 +122,7 @@ class Sidebar(QFrame):
                 gap=14,
                 icon_size=21,
                 color="#A5A5AD",
-                icon_color="#8A8A92",
+                icon_color="#A5A5AD",
                 align_start=True,
             )
             link.clicked.connect(lambda _=False, destination=key: self.navigate.emit(destination))
