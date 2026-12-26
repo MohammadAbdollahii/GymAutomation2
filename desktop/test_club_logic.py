@@ -1,0 +1,141 @@
+import copy
+import sys
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import club_logic as logic
+
+
+def ms(year, month, day, hour=12):
+    return int(datetime(year, month, day, hour).timestamp() * 1000)
+
+
+NOW = ms(2026, 3, 15, 12)
+
+
+def make_branch():
+    return {
+        "plans": [{"id": 1, "name": "ماهانه", "days": 30, "sessions": 16, "price": 1000, "active": True}],
+        "allowGuests": True, "debtLimit": 1000,
+        "members": [{
+            "id": 1, "name": "علی", "phone": "09120000000", "cardId": "1001", "plan": 1,
+            "active": True, "expires": NOW + 10 * logic.DAY_MS, "sessionsLeft": 5, "debt": 100, "isGuest": False,
+        }],
+        "visits": [], "entries": [], "payments": [], "adjustments": [],
+    }
+
+
+class ClubLogicTests(unittest.TestCase):
+    def test_renewal_updates_membership_and_payment_without_mutating_input(self):
+        branch = make_branch()
+        before = copy.deepcopy(branch)
+        updated, payment = logic.renew_member(branch, 1, 1, 900, 100, NOW)
+        self.assertEqual(branch, before)
+        member = updated["members"][0]
+        self.assertEqual(member["debt"], 100)
+        self.assertEqual(member["sessionsLeft"], 21)
+        self.assertEqual(member["expires"], NOW + 40 * logic.DAY_MS)
+        self.assertEqual(payment["amount"], 900)
+        self.assertEqual(payment["discount"], 100)
+
+    def test_debt_only_payment_does_not_create_a_plan(self):
+        branch = make_branch()
+        updated, payment = logic.renew_member(branch, 1, None, 50, 100, NOW)
+        self.assertEqual(updated["members"][0]["debt"], 50)
+        self.assertEqual(updated["members"][0]["plan"], 1)
+        self.assertEqual(payment["plan"], "پرداخت بدهی")
+        self.assertEqual(payment["discount"], 0)
+
+    def test_manual_adjustments_are_logged(self):
+        branch = make_branch()
+        updated, logged = logic.adjust_member(
+            branch, 1, {"sessions": 8, "days": 20, "debt": 0}, NOW
+        )
+        self.assertEqual(updated["members"][0]["sessionsLeft"], 8)
+        self.assertEqual(updated["members"][0]["debt"], 0)
+        self.assertEqual({row["field"] for row in logged}, {"sessions", "days", "debt"})
+        self.assertEqual(len(updated["adjustments"]), 3)
+
+    def test_visit_range_includes_the_whole_end_day(self):
+        branch = make_branch()
+        start = logic.start_of_day(NOW)
+        branch["visits"] = [
+            {"id": 1, "member": 1, "name": "علی", "enter": start, "exit": None},
+            {"id": 2, "member": 1, "name": "علی", "enter": start + logic.DAY_MS - 1, "exit": None},
+            {"id": 3, "member": 1, "name": "علی", "enter": start + logic.DAY_MS, "exit": None},
+        ]
+        self.assertEqual([row["id"] for row in logic.visits_between(branch, start, start + logic.DAY_MS)], [1, 2])
+
+    def test_visit_stats_count_members_and_guests_and_average_stay(self):
+        branch = make_branch()
+        branch["visits"] = [
+            {"id": 1, "member": 1, "name": "علی", "enter": NOW - 3 * 3_600_000, "exit": NOW - 2 * 3_600_000},
+            {"id": 2, "member": 1, "name": "علی", "enter": NOW - 2 * 3_600_000, "exit": NOW - 3_600_000},
+            {"id": 3, "member": None, "name": "مهمان", "enter": NOW - 3_600_000, "exit": NOW},
+        ]
+        stats = logic.visit_stats(branch, logic.start_of_day(NOW), logic.start_of_day(NOW) + logic.DAY_MS, 1)
+        self.assertEqual(stats["total"], 2)
+        self.assertEqual(stats["unique"], 1)
+        self.assertEqual(stats["guests"], 1)
+        # Like the web report, multiple records for one member/day form one stay.
+        self.assertEqual(stats["stayAll"][1], 2)
+        self.assertEqual(stats["stayAll"][0], 90)
+        self.assertEqual(stats["perMember"][1]["count"], 1)
+
+    def test_card_scan_normalizes_code_and_checks_member_in_and_out(self):
+        branch = make_branch()
+        updated, result = logic.scan_card(branch, "۱۰۰۱", NOW)
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual(updated["members"][0]["sessionsLeft"], 4)
+        self.assertEqual(updated["visits"][0]["cardId"], "1001")
+        checked_out, result = logic.scan_card(updated, "1001", NOW + 1000)
+        self.assertEqual(result["state"], "out")
+        self.assertIsNotNone(checked_out["visits"][0]["exit"])
+        self.assertEqual(checked_out["members"][0]["sessionsLeft"], 4)
+
+    def test_guest_registration_has_no_name_or_card_code(self):
+        branch = make_branch()
+        updated, visit = logic.register_guest(branch, 500, NOW)
+        self.assertEqual(visit["name"], "مهمان")
+        self.assertIsNone(visit["member"])
+        self.assertEqual(visit["cardId"], "")
+        self.assertEqual(len(updated["members"]), 1)
+        self.assertEqual(updated["entries"][0]["amount"], 500)
+
+    def test_migrated_finance_does_not_double_count_ledger_mirrors(self):
+        branch = make_branch()
+        payment = {"id": 1, "member": 1, "plan": "ماهانه", "amount": 1000, "discount": 100, "time": NOW}
+        manual = {"id": 1, "label": "هزینه", "amount": -200, "time": NOW}
+        branch["payments"] = [payment]
+        branch["legacyPayments"] = copy.deepcopy(branch["payments"])
+        branch["entries"] = [{"label": "payment mirror", "amount": 1000, "time": NOW}, manual]
+        branch["manualEntries"] = [manual]
+        self.assertEqual(len(logic.financial_records(branch)), 2)
+        stats = logic.revenue_stats(branch, NOW)
+        self.assertEqual(stats["incomeAll"], 1000)
+        self.assertEqual(stats["expensesAll"], 200)
+        self.assertEqual(stats["balance"], 800)
+
+    def test_finance_stats_exclude_manual_expenses(self):
+        branch = make_branch()
+        branch["payments"] = [{"id": 1, "member": 1, "plan": "ماهانه", "amount": 1000, "discount": 100, "time": NOW}]
+        branch["entries"] = [
+            {"id": 1, "label": "درآمد", "amount": 500, "time": NOW},
+            {"id": 2, "label": "هزینه", "amount": -200, "time": NOW},
+        ]
+        stats = logic.revenue_stats(branch, NOW)
+        self.assertEqual(stats["today"], 1500)
+        self.assertEqual(stats["month"], 1500)
+        self.assertEqual(stats["discountsMonth"], 100)
+        self.assertEqual(stats["expensesMonth"], 200)
+        self.assertEqual(stats["expensesAll"], 200)
+        self.assertEqual(stats["incomeAll"], 1500)
+        self.assertEqual(stats["balance"], 1300)
+        self.assertEqual(stats["debt"], 100)
+        self.assertEqual(len(stats["months"]), 6)
+
+
+if __name__ == "__main__":
+    unittest.main()

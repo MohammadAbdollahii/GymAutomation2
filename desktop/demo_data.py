@@ -91,27 +91,47 @@ def fa(value):
 
 def _branch(names):
     t, hour = now(), 3_600_000
+    day = 86_400_000
     return {
         "allowGuests": True,
         "fee": 180_000,
+        "guestHours": 2,
+        "resetSeconds": 5,
+        "debtLimit": 2_000_000,
+        "autoBackup": True,
+        "lastBackup": None,
+        "lastReset": None,
         "plans": [
-            {"id": 1, "name": "ماهانه", "days": 30, "price": 1_500_000},
-            {"id": 2, "name": "سه ماهه", "days": 90, "price": 3_900_000},
-            {"id": 3, "name": "شش ماهه", "days": 180, "price": 7_200_000},
+            {"id": 1, "name": "ماهانه", "days": 30, "sessions": 16, "price": 1_500_000, "active": True},
+            {"id": 2, "name": "سه ماهه", "days": 90, "sessions": 48, "price": 3_900_000, "active": True},
+            {"id": 3, "name": "شش ماهه", "days": 180, "sessions": 72, "price": 7_200_000, "active": True},
         ],
         "members": [
-            {"id": i + 1, "name": name, "phone": f"0912000000{i + 1}", "plan": i % 3 + 1, "active": True}
+            {
+                "id": i + 1,
+                "name": name,
+                "phone": f"0912000000{i + 1}",
+                "cardId": f"{1001 + i}",
+                "plan": i % 3 + 1,
+                "active": True,
+                "expires": t + (30 + (i % 3) * 30) * day,
+                "sessionsLeft": 16 - (i % 3),
+                "debt": 0,
+                "isGuest": False,
+            }
             for i, name in enumerate(names)
         ],
         "visits": [
-            {"member": 1, "name": names[0], "enter": t - hour // 2, "exit": None},
-            {"member": 2, "name": names[1], "enter": t - 2 * hour, "exit": t - hour},
-            {"member": 3, "name": names[2], "enter": t - 24 * hour, "exit": t - 23 * hour},
+            {"id": 1, "member": 1, "name": names[0], "enter": t - hour // 2, "exit": None},
+            {"id": 2, "member": 2, "name": names[1], "enter": t - 2 * hour, "exit": t - hour},
+            {"id": 3, "member": 3, "name": names[2], "enter": t - 24 * hour, "exit": t - 23 * hour},
         ],
         "entries": [
-            {"label": f"شهریه ماهانه {names[0]}", "amount": 1_500_000, "time": t - hour // 2},
-            {"label": "خرید لوازم باشگاه", "amount": -500_000, "time": t - 24 * hour},
+            {"id": 1, "label": f"شهریه ماهانه {names[0]}", "amount": 1_500_000, "time": t - hour // 2},
+            {"id": 2, "label": "خرید لوازم باشگاه", "amount": -500_000, "time": t - 24 * hour},
         ],
+        "payments": [],
+        "adjustments": [],
     }
 
 
@@ -171,7 +191,7 @@ def read_club(path):
             text(m["name"])
             text(m["phone"])
             number(m["id"])
-            if m["plan"] not in ids or type(m["active"]) is not bool:
+            if type(m["active"]) is not bool or (not m.get("isGuest", False) and m["plan"] not in ids):
                 raise ValueError
         for v in b["visits"]:
             text(v["name"])
