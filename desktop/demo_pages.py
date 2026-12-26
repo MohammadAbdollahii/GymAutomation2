@@ -6,7 +6,7 @@ from pathlib import Path
 from demo_data import date_text, fa, now, read_club, save_club, time_text
 from demo_dialogs import Dialog, Editor, action_row, input_line
 from padra.security import SECTIONS
-from padra.ui import ALIGN, LIME, MUTED, Button, Text, box, divider, font, heading
+from padra.ui import ALIGN, GOLD, MUTED, Button, Text, box, divider, font, heading
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -156,7 +156,7 @@ class DemoPage(QFrame):
         ):
             self.body.addWidget(divider())
             row = Button(label, style="icon", height=44, align_start=True)
-            row.row.addWidget(Text(fa(count), 17, 700, LIME))
+            row.row.addWidget(Text(fa(count), 17, 700, GOLD))
             row.clicked.connect(lambda _=False, key=destination: self.host.navigate(key))
             self.body.addWidget(row)
 
@@ -173,15 +173,15 @@ class DemoPage(QFrame):
         grid.horizontalHeader().setFixedHeight(47)
         grid.setMinimumHeight(min(500, max(120, 52 + len(rows) * 56)))
         grid.setStyleSheet("""
-            QTableWidget { background: #1a1b1f; color: #e6e7ec; border: none; }
-            QHeaderView::section { border: none; background: #121316; color: #b9bbc4; }
-            QTableWidget::item { border-bottom: 1px solid #2d2f34; }
+            QTableWidget { background: #17171C; color: #F5F5F5; border: none; }
+            QHeaderView::section { border: none; background: #24242B; color: #A5A5AD; }
+            QTableWidget::item { border-bottom: 1px solid #34343D; }
         """)
         for i, row in enumerate(rows):
             for j, value in enumerate(row):
                 if isinstance(value, tuple):
                     text, handler = value
-                    button = Button(text, style="icon", color=LIME, height=49, size=14)
+                    button = Button(text, style="icon", color=GOLD, height=49, size=14)
                     button.clicked.connect(lambda _=False, fn=handler: fn())
                     grid.setCellWidget(i, j, button)
                 else:

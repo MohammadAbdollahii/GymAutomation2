@@ -74,6 +74,7 @@ export function TextField({
   onChange,
   numeric,
   optional,
+  password,
   placeholder,
   maxLength = 70,
 }: {
@@ -82,6 +83,7 @@ export function TextField({
   onChange: (value: string) => void;
   numeric?: boolean;
   optional?: boolean;
+  password?: boolean;
   placeholder?: string;
   maxLength?: number;
 }) {
@@ -90,6 +92,8 @@ export function TextField({
       <span className="field-label">{label}</span>
       <input
         value={value}
+        type={password ? "password" : "text"}
+        autoComplete={password ? "current-password" : undefined}
         required={!optional}
         maxLength={maxLength}
         onChange={(event) => onChange(event.target.value)}
