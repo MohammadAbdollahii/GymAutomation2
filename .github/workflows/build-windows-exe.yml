@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows EXE and Installer
 
 on:
   pull_request:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: desktop
@@ -30,15 +30,29 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
 
-      - name: Validate bundled icon
-        run: python -m unittest -v test_ui_assets
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Validate bundled assets
+        run: python -m unittest -v test_ui_assets test_installer
 
       - name: Build executable
         run: python build_exe.py
+
+      - name: Build installer
+        run: python build_installer.py --skip-exe-build
 
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
           name: PadraGym-windows
           path: desktop/dist/PadraGym.exe
+          if-no-files-found: error
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadraGym-setup-windows
+          path: desktop/dist/installer/PadraGymSetup-*.exe
           if-no-files-found: error

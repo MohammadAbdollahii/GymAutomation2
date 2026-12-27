@@ -12,6 +12,7 @@ files = [
     desktop / "preview.png",
     *desktop.glob("*.py"),
     *package.glob("*.py"),
+    desktop / "installer" / "PadraGym.iss",
     package / "theme.qss",
     *(package / "assets").glob("*"),
 ]
