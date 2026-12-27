@@ -63,6 +63,28 @@ class UiAssetTests(unittest.TestCase):
             (ROOT / "demo_pages.py").read_text(encoding="utf-8"),
         )
 
+    def test_app_starts_on_reception_page(self):
+        tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+        initial = None
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Tuple) or not isinstance(node.value, ast.Tuple):
+                continue
+            attrs = [
+                element.attr if isinstance(element, ast.Attribute) else None
+                for element in target.elts
+            ]
+            if attrs == ["department", "page", "tab"]:
+                initial = {
+                    attr: element.value if isinstance(element, ast.Constant) else None
+                    for attr, element in zip(attrs, node.value.elts)
+                }
+                break
+        self.assertIsNotNone(initial)
+        self.assertEqual(initial["page"], "reception")
+
     def test_static_widget_icons_are_available(self):
         icons = json.loads((ROOT / "padra" / "assets" / "icons.json").read_text(encoding="utf-8"))
         missing = []
