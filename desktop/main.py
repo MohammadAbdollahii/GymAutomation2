@@ -25,7 +25,6 @@ from padra.ui import (
     divider,
     font,
     frame,
-    graphic,
     scale_content,
     theme,
 )
@@ -214,7 +213,7 @@ class PadraWindow(QMainWindow):
     def __init__(self, folder=None):
         super().__init__()
         theme(self)
-        self.setWindowIcon(QIcon(graphic("logo", GOLD, 60, 32)))
+        self.setWindowIcon(QIcon(str(ASSETS / "padra.ico")))
         self.setMinimumSize(950, 600)
         self.folder = Path(
             folder or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
@@ -569,6 +568,7 @@ class PadraWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(ASSETS / "padra.ico")))
     app.setApplicationName("PadraDesignPreview")
     app.setStyle("Fusion")
     app.setLayoutDirection(RTL)
