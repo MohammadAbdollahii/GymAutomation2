@@ -245,7 +245,7 @@ class PadraWindow(QMainWindow):
         self.access = DemoAccess(self.folder)
         self._finance_locked = True
         self._clock_day = date.today()
-        self.department, self.page, self.tab = "men", "settings", "security"
+        self.department, self.page, self.tab = "men", "reception", "security"
         self.dynamic = None
         self._setup()
         self.show_page()
