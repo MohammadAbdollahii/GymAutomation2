@@ -206,6 +206,32 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(club_db.read_club_db(database_copy), data)
         self.assertEqual(before, hashlib.sha256(self.db.read_bytes()).digest())
 
+    def test_desktop_import_accepts_club_larger_than_four_mb(self):
+        # The desktop app stores data in SQLite, so a large men/women history
+        # (or embedded photos) must not be rejected by the old web-sized
+        # 4,000,000-byte JSON restore limit.
+        women = branch(fee=777)
+        women["members"] = [
+            {
+                "id": i + 1,
+                "name": f"عضو {i}",
+                "phone": "09120000000",
+                "cardId": str(100000 + i),
+                "plan": 1,
+                "active": True,
+                "isGuest": False,
+            }
+            for i in range(30_000)
+        ]
+        large_current = {**self.current_data, "women": women}
+
+        result = desktop_migration.migrate_desktop(self.db, large_current)
+
+        payload = json.dumps(result["club"], ensure_ascii=False, indent=2).encode("utf-8")
+        self.assertGreater(len(payload), 4_000_000)
+        self.assertEqual(len(result["club"]["women"]["members"]), 30_000)
+        self.assertEqual(result["club"]["women"], women)
+
     def test_photos_are_optional_and_embedded_when_requested(self):
         # The supplied legacy schema stores section photos in photos-<section>/.
         photo_dir = self.root / "photos-men"
