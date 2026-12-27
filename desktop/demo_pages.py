@@ -433,7 +433,7 @@ class DemoPage(QFrame):
         m = member or {}
         timestamp = now()
         current = normalize_member(m, self.data, timestamp) if member else {}
-        first_plan = self.data["plans"][0]
+        first_plan = next((plan for plan in self.data["plans"] if plan.get("active", True)), self.data["plans"][0])
         initial_days = days_left(current, timestamp) if member else first_plan.get("days", 30)
         photo = m.get("photo", "")
         editor = Editor(self, "ویرایش عضو" if member else "عضو جدید", columns=2)
@@ -443,9 +443,16 @@ class DemoPage(QFrame):
         editor.options(
             "plan",
             "پلن عضویت",
-            [(p["id"], p["name"]) for p in self.data["plans"]],
+            [
+                (p["id"], p["name"])
+                for p in self.data["plans"]
+                if p.get("active", True) or p["id"] == m.get("plan", first_plan["id"])
+            ],
             m.get("plan", first_plan["id"]),
         )
+        if member:
+            editor.fields["plan"].setEnabled(False)
+            editor.fields["plan"].setToolTip("برای تغییر پلن از تمدید عضویت و پرداخت استفاده کنید.")
         editor.line("days", "روز باقی‌مانده", str(initial_days), 4, numeric=True, signed=True)
         editor.line(
             "sessionsLeft",
@@ -579,6 +586,8 @@ class DemoPage(QFrame):
         editor.body.addLayout(photo_actions)
 
         def validate(changes):
+            if member and changes["plan"] != member.get("plan"):
+                return "برای تغییر پلن از تمدید عضویت و پرداخت استفاده کنید."
             value = changes["phone"] = digits(changes["phone"])
             if not value.isdecimal() or len(value) != 11 or not value.startswith("09"):
                 return "شماره همراه باید ۱۱ رقم و با ۰۹ شروع شود."

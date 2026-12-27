@@ -79,6 +79,55 @@ function addVisit(branch: Branch, kind: VisitKind, member: Member | null, at: nu
   return visit;
 }
 
+export function createMember(
+  branch: Branch,
+  member: Member,
+  paid: number,
+  discount = 0,
+  now = Date.now(),
+): { branch: Branch; member: Member; payment: Payment | null } {
+  if (![paid, discount].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+    throw Error("مبلغ و تخفیف باید اعداد صحیح و غیر منفی باشند");
+  }
+  const plan = branch.plans.find((row) => row.id === member.plan);
+  if (!plan) throw Error("پلن معتبر نیست.");
+  if (member.isGuest) throw Error("برای مهمان نباید عضویت عادی ثبت شود.");
+  const cardId = normalizeCardId(member.cardId);
+  if (!cardId) throw Error("کد عضویت یا شماره کارت را وارد کنید.");
+  if (branch.members.some((row) => !row.isGuest && normalizeCardId(row.cardId) === cardId)) {
+    throw Error("این کد برای عضو دیگری ثبت شده است.");
+  }
+  const actualDiscount = Math.min(discount, plan.price);
+  const created: Member = {
+    ...member,
+    id: nextId(branch.members),
+    cardId,
+    isGuest: false,
+    expires: startOfDay(now) + plan.days * DAY,
+    sessionsLeft: plan.sessions,
+    debt: Math.max(0, plan.price - actualDiscount - paid),
+  };
+  const payment: Payment | null = paid > 0 || actualDiscount > 0
+    ? {
+        id: nextId(branch.payments),
+        member: created.id,
+        plan: plan.name,
+        amount: paid,
+        discount: actualDiscount,
+        time: now,
+      }
+    : null;
+  return {
+    branch: {
+      ...branch,
+      members: [created, ...branch.members],
+      payments: payment ? [...branch.payments, payment] : branch.payments,
+    },
+    member: created,
+    payment,
+  };
+}
+
 export type ScanResult = {
   branch: Branch;
   state: "ok" | "out" | "denied";

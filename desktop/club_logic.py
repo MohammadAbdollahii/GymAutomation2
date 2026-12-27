@@ -255,8 +255,11 @@ def create_member(
     updated = copy.deepcopy(branch)
     _ensure_financial_arrays(updated)
     created = copy.deepcopy(member)
+    created["id"] = next_id(updated["members"])
     created["cardId"] = code
     created["isGuest"] = False
+    created["expires"] = start_of_day(now) + int(plan.get("days", 0)) * DAY_MS
+    created["sessionsLeft"] = int(plan.get("sessions", 0))
     price = int(plan.get("price", 0))
     actual_discount = calculate_discount_amount(price, discount)
     created["debt"] = calculate_remaining_debt(price, paid, discount=actual_discount)

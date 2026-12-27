@@ -73,6 +73,8 @@ export function TextField({
   value,
   onChange,
   numeric,
+  signed = false,
+  readOnly = false,
   optional,
   password,
   placeholder,
@@ -82,6 +84,8 @@ export function TextField({
   value: string;
   onChange: (value: string) => void;
   numeric?: boolean;
+  signed?: boolean;
+  readOnly?: boolean;
   optional?: boolean;
   password?: boolean;
   placeholder?: string;
@@ -95,10 +99,11 @@ export function TextField({
         type={password ? "password" : "text"}
         autoComplete={password ? "current-password" : undefined}
         required={!optional}
+        readOnly={readOnly}
         maxLength={maxLength}
         onChange={(event) => onChange(event.target.value)}
         inputMode={numeric ? "numeric" : "text"}
-        pattern={numeric ? "[0-9۰-۹٠-٩]+" : ".*\\S.*"}
+        pattern={numeric ? `${signed ? "-?" : ""}[0-9۰-۹٠-٩]+` : ".*\\S.*"}
         placeholder={placeholder}
         title={numeric ? "فقط عدد وارد کنید" : label}
       />
