@@ -8,6 +8,12 @@ ROOT = Path(__file__).resolve().parent
 
 
 class UiAssetTests(unittest.TestCase):
+    def test_executable_icon_is_available(self):
+        icon = ROOT / "padra" / "assets" / "padra.ico"
+        data = icon.read_bytes()
+        self.assertEqual(data[:4], b"\x00\x00\x01\x00")
+        self.assertGreater(int.from_bytes(data[4:6], "little"), 0)
+
     def test_static_widget_icons_are_available(self):
         icons = json.loads((ROOT / "padra" / "assets" / "icons.json").read_text(encoding="utf-8"))
         missing = []
