@@ -43,8 +43,9 @@ class InstallerScriptTests(unittest.TestCase):
             "PadraGymSetup-1.2.3.exe",
         )
 
-        command = build_installer.build_command(Path("C:/Inno/ISCC.exe"), "1.2.3")
-        self.assertEqual(command[0], "C:/Inno/ISCC.exe")
+        compiler = Path("C:/Inno/ISCC.exe")
+        command = build_installer.build_command(compiler, "1.2.3")
+        self.assertEqual(command[0], str(compiler))
         self.assertEqual(command[1], "/DMyAppVersion=1.2.3")
         self.assertTrue(command[2].endswith("PadraGym.iss"))
 
