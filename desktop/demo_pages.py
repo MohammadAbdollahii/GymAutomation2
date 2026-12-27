@@ -236,7 +236,7 @@ class DemoPage(QFrame):
             data = read_club(path)
             validate_desktop_club(data)
         except (MigrationError, OSError, ValueError, KeyError, TypeError, RecursionError):
-            self.host.notify("فایل پشتیبان معتبر نیست یا بیشتر از ۴ مگابایت است.")
+            self.host.notify("فایل پشتیبان معتبر نیست.")
             return
         confirm = Dialog(self, "بازیابی اطلاعات")
         confirm.body.addWidget(

@@ -35,7 +35,7 @@ jobs:
         run: choco install innosetup --no-progress -y
 
       - name: Validate bundled assets
-        run: python -m unittest -v test_ui_assets test_installer
+        run: python -m unittest -v test_ui_assets test_installer test_migration
 
       - name: Build executable
         run: python build_exe.py

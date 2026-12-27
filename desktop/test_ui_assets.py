@@ -40,6 +40,29 @@ class UiAssetTests(unittest.TestCase):
                     self.assertEqual(struct.unpack_from(">II", payload, 16), (256, 256))
         self.assertEqual(sizes, [16, 24, 32, 48, 64, 128, 256])
 
+    def test_desktop_backup_restore_has_no_four_mb_limit(self):
+        demo_data = (ROOT / "demo_data.py").read_text(encoding="utf-8")
+        tree = ast.parse(demo_data)
+        read_club = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "read_club"
+        )
+        constants = [
+            node.value
+            for node in ast.walk(read_club)
+            if isinstance(node, ast.Constant) and isinstance(node.value, int)
+        ]
+        self.assertNotIn(4_000_000, constants)
+        self.assertNotIn(
+            "MAX_DESKTOP_JSON_BYTES",
+            (ROOT / "desktop_migration.py").read_text(encoding="utf-8"),
+        )
+        self.assertNotIn(
+            "بیشتر از ۴ مگابایت",
+            (ROOT / "demo_pages.py").read_text(encoding="utf-8"),
+        )
+
     def test_static_widget_icons_are_available(self):
         icons = json.loads((ROOT / "padra" / "assets" / "icons.json").read_text(encoding="utf-8"))
         missing = []

@@ -9,7 +9,6 @@ branch.
 from __future__ import annotations
 
 import copy
-import json
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,6 @@ try:  # Support both `python main.py` and package imports.
 except ImportError:  # pragma: no cover - used by the standalone desktop app
     from migrate_gym_db import MigrationError, read_legacy_branch
 
-MAX_DESKTOP_JSON_BYTES = 4_000_000
 MAX_SAFE_INTEGER = 2**53 - 1
 _CARD_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -264,9 +262,6 @@ def migrate_desktop(
     club = copy.deepcopy(current_club)
     club["men"] = men
     validate_desktop_club(club)
-    payload = (json.dumps(club, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    if len(payload) > MAX_DESKTOP_JSON_BYTES:
-        raise MigrationError("حجم JSON دسکتاپ از ۴ مگابایت بیشتر است؛ خروجی ساخته نشد.")
     return {
         "club": club,
         "members": sum(not member["isGuest"] for member in branch["members"]),

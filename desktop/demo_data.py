@@ -160,8 +160,6 @@ def save_club(path, data):
 def read_club(path):
     """Keep the demo JSON separate from login settings and validate before replacing it."""
     path = Path(path)
-    if path.stat().st_size > 4_000_000:
-        raise ValueError
     data = json.loads(path.read_text(encoding="utf-8"))
 
     def text(value):
