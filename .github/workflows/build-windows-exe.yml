@@ -1,0 +1,44 @@
+name: Build Windows EXE
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Validate bundled icon
+        run: python -m unittest -v test_ui_assets
+
+      - name: Build executable
+        run: python build_exe.py
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PadraGym-windows
+          path: desktop/dist/PadraGym.exe
+          if-no-files-found: error
