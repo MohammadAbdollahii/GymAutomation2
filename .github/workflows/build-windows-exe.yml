@@ -46,9 +46,37 @@ jobs:
         if: always()
         run: python -m unittest -v test_migration
 
-      - name: Validate club database
+      - name: Validate club db round trip
         if: always()
-        run: python -m unittest -v test_club_db
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_round_trip_preserves_sections_fields_and_unicode
+
+      - name: Validate club db women unchanged
+        if: always()
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_updating_men_does_not_change_women
+
+      - name: Validate club db empty club
+        if: always()
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_empty_club_is_valid_and_has_no_sample_records
+
+      - name: Validate club db auto backup
+        if: always()
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_auto_backup_due_and_pruning
+
+      - name: Validate club db legacy migration
+        if: always()
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_legacy_folder_migration_copies_without_overwriting
+
+      - name: Validate club db guest card
+        if: always()
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_guest_needs_no_card_code
+
+      - name: Validate club db duplicate card
+        if: always()
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_duplicate_normalized_card_is_not_written
+
+      - name: Validate club db invalid club
+        if: always()
+        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_invalid_club_is_not_written
 
       - name: Validate club logic
         if: always()
