@@ -89,8 +89,11 @@ class ClubDatabaseTests(unittest.TestCase):
         loaded = read_club_db(self.path)
         self.assertEqual(loaded, self.data)
         self.assertEqual(self.path.read_bytes(), before)
-        with sqlite3.connect(self.path) as conn:
+        conn = sqlite3.connect(self.path)
+        try:
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            conn.close()
         self.assertTrue({"club_meta", "branches", "plans", "members", "visits", "entries", "payments", "adjustments"} <= tables)
 
     def test_updating_men_does_not_change_women(self):
