@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from demo_data import DEMO_PASSWORD, DemoAccess
+from demo_data import LocalAccess
 from padra import SecurityPanel
 from padra.security import checks, strong_password
 from PySide6.QtCore import Qt
@@ -31,7 +31,7 @@ class PasswordTests(unittest.TestCase):
 
     def test_selection_clears_and_masks_private_fields(self):
         self.assertEqual(self.panel.layoutDirection(), Qt.LayoutDirection.RightToLeft)
-        self.fill(DEMO_PASSWORD)
+        self.fill("old-password")
         self.panel.suggest.click()
         self.assertEqual(self.fields[1].text(), self.fields[2].text())
         self.assertTrue(all(checks(self.fields[1].text())))
@@ -48,9 +48,9 @@ class PasswordTests(unittest.TestCase):
         valid = strong_password()
         for values, invalid_field in [
             (("", valid, valid), 0),
-            ((DEMO_PASSWORD, "weak", "weak"), 1),
+            (("old-password", "weak", "weak"), 1),
             ((valid, valid, valid), 1),
-            ((DEMO_PASSWORD, valid, "different"), 2),
+            (("old-password", valid, "different"), 2),
         ]:
             self.fill(*values)
             self.panel.submit()
@@ -64,10 +64,10 @@ class PasswordTests(unittest.TestCase):
         self.panel.passwordChanged.connect(saved.append)
         self.panel.select_section("accounts")
         value = strong_password()
-        self.fill(DEMO_PASSWORD, value, value)
+        self.fill("old-password", value, value)
         self.panel.submit()
         self.panel.submit()
-        self.assertEqual(requests, [("accounts", DEMO_PASSWORD, value)])
+        self.assertEqual(requests, [("accounts", "old-password", value)])
         self.panel.finish_change(False, "خطای بررسی رمز")
         self.assertFalse(saved)
         self.assertTrue(self.panel.inputs[0].invalid)
@@ -76,14 +76,16 @@ class PasswordTests(unittest.TestCase):
         self.assertEqual(saved, ["accounts"])
         self.assertFalse(any(field.text() for field in self.fields))
 
-    def test_local_demo_round_trip(self):
+    def test_local_access_round_trip_without_default_password(self):
         with tempfile.TemporaryDirectory() as temp:
-            service = DemoAccess(Path(temp))
+            service = LocalAccess(Path(temp))
+            self.panel.password_lookup = service.has_password
             service.finished.connect(self.panel.finish_change)
             self.panel.changeRequested.connect(service.change)
 
             def attempt(section, current, new):
                 self.panel.select_section(section)
+                self.panel.set_initial_setup(not service.has_password(section))
                 self.fill(current, new, new)
                 self.panel.submit()
                 deadline = time.monotonic() + 5
@@ -93,12 +95,15 @@ class PasswordTests(unittest.TestCase):
                 return not self.fields[0].text()
 
             first, second = strong_password(), strong_password()
-            self.assertTrue(attempt("men", DEMO_PASSWORD, first))
-            stored = (Path(temp) / "demo-access.ini").read_text(encoding="utf-8")
+            self.assertFalse(service.has_password("men"))
+            # In initial-setup mode the current field stays empty; LocalAccess
+            # refuses any change once a hash exists unless the current matches.
+            self.assertTrue(attempt("men", "", first))
+            stored = (Path(temp) / "access.ini").read_text(encoding="utf-8")
             self.assertNotIn(first, stored)
-            self.assertFalse(attempt("men", DEMO_PASSWORD, second))
+            self.assertFalse(attempt("men", "12345678", second))
             self.assertTrue(attempt("men", first, second))
-            self.assertTrue(attempt("women", DEMO_PASSWORD, first))
+            self.assertTrue(attempt("women", "", second))
 
 
 if __name__ == "__main__":

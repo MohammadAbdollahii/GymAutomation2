@@ -85,6 +85,28 @@ class UiAssetTests(unittest.TestCase):
         self.assertIsNotNone(initial)
         self.assertEqual(initial["page"], "reception")
 
+    def test_production_app_has_no_sample_data_or_default_password(self):
+        demo_data = (ROOT / "demo_data.py").read_text(encoding="utf-8")
+        self.assertNotIn("DEMO_PASSWORD", demo_data)
+        self.assertNotIn("def sample(", demo_data)
+        self.assertNotIn("امیر رضایی", demo_data)
+        self.assertNotIn("۱۲۳۴۵۶۷۸", demo_data)
+
+        club_db = (ROOT / "club_db.py").read_text(encoding="utf-8")
+        self.assertIn("def empty_club(", club_db)
+        self.assertIn("def auto_backup_due(", club_db)
+        self.assertIn("def migrate_legacy_data_folder(", club_db)
+
+        main_text = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('app.setApplicationName("PadraGym")', main_text)
+        self.assertIn("empty_club()", main_text)
+        self.assertNotIn("PadraDesignPreview", main_text)
+        self.assertNotIn("sample()", main_text)
+
+        dialogs = (ROOT / "demo_dialogs.py").read_text(encoding="utf-8")
+        self.assertNotIn("رمز اولیه در پیش‌نمایش", dialogs)
+        self.assertNotIn("نمونه طراحی است", dialogs)
+
     def test_static_widget_icons_are_available(self):
         icons = json.loads((ROOT / "padra" / "assets" / "icons.json").read_text(encoding="utf-8"))
         missing = []
