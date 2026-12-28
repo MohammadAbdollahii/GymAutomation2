@@ -34,8 +34,23 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Validate bundled assets
-        run: python -m unittest -v test_ui_assets test_installer test_migration test_club_db test_club_logic test_jalali
+      - name: Validate UI assets
+        run: python -m unittest -v test_ui_assets
+
+      - name: Validate installer
+        run: python -m unittest -v test_installer
+
+      - name: Validate migration
+        run: python -m unittest -v test_migration
+
+      - name: Validate club database
+        run: python -m unittest -v test_club_db
+
+      - name: Validate club logic
+        run: python -m unittest -v test_club_logic
+
+      - name: Validate Jalali dates
+        run: python -m unittest -v test_jalali
 
       - name: Validate security selection
         run: python -m unittest -v test_security.PasswordTests.test_selection_clears_and_masks_private_fields
