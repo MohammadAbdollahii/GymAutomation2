@@ -35,7 +35,19 @@ jobs:
         run: choco install innosetup --no-progress -y
 
       - name: Validate bundled assets
-        run: python -m unittest -v test_ui_assets test_installer test_migration test_club_db test_security test_club_logic test_jalali
+        run: python -m unittest -v test_ui_assets test_installer test_migration test_club_db test_club_logic test_jalali
+
+      - name: Validate security selection
+        run: python -m unittest -v test_security.PasswordTests.test_selection_clears_and_masks_private_fields
+
+      - name: Validate security invalid values
+        run: python -m unittest -v test_security.PasswordTests.test_invalid_values_never_reach_the_host
+
+      - name: Validate security section change
+        run: python -m unittest -v test_security.PasswordTests.test_change_uses_only_the_selected_section
+
+      - name: Validate local access round trip
+        run: python -m unittest -v test_security.PasswordTests.test_local_access_round_trip_without_default_password
 
       - name: Build executable
         run: python build_exe.py
