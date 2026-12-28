@@ -35,38 +35,43 @@ jobs:
         run: choco install innosetup --no-progress -y
 
       - name: Validate UI assets
+        if: always()
         run: python -m unittest -v test_ui_assets
 
       - name: Validate installer
+        if: always()
         run: python -m unittest -v test_installer
 
       - name: Validate migration
+        if: always()
         run: python -m unittest -v test_migration
 
       - name: Validate club database
-        shell: bash
-        run: |
-          python -m unittest -v test_club_db > club-db-test.log 2>&1; code=$?
-          grep -E "^FAIL:|^ERROR:|AssertionError|Error:|error:" club-db-test.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
-          cat club-db-test.log
-          exit $code
+        if: always()
+        run: python -m unittest -v test_club_db
 
       - name: Validate club logic
+        if: always()
         run: python -m unittest -v test_club_logic
 
       - name: Validate Jalali dates
+        if: always()
         run: python -m unittest -v test_jalali
 
       - name: Validate security selection
+        if: always()
         run: python -m unittest -v test_security.PasswordTests.test_selection_clears_and_masks_private_fields
 
       - name: Validate security invalid values
+        if: always()
         run: python -m unittest -v test_security.PasswordTests.test_invalid_values_never_reach_the_host
 
       - name: Validate security section change
+        if: always()
         run: python -m unittest -v test_security.PasswordTests.test_change_uses_only_the_selected_section
 
       - name: Validate local access round trip
+        if: always()
         run: python -m unittest -v test_security.PasswordTests.test_local_access_round_trip_without_default_password
 
       - name: Build executable
