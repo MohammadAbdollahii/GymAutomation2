@@ -48,7 +48,12 @@ jobs:
 
       - name: Validate club db round trip
         if: always()
-        run: python -m unittest -v test_club_db.ClubDatabaseTests.test_round_trip_preserves_sections_fields_and_unicode
+        run: |
+          $lines = python -m unittest -v test_club_db.ClubDatabaseTests.test_round_trip_preserves_sections_fields_and_unicode 2>&1
+          $code = $LASTEXITCODE
+          $lines | ForEach-Object { Write-Output $_ }
+          $lines | Where-Object { $_ -match 'File "|Error:|AssertionError|PermissionError|OSError' } | Select-Object -First 15 | ForEach-Object { Write-Output "::error::$($_ -replace '%','%25')" }
+          exit $code
 
       - name: Validate club db women unchanged
         if: always()
