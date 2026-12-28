@@ -1,9 +1,10 @@
-"""Local sample data for the preview. Not part of the reusable settings widget."""
+"""Local desktop data helpers: JSON backup IO and per-section password storage."""
 
 import hashlib
 import hmac
 import json
 import secrets
+import shutil
 import time
 from pathlib import Path
 
@@ -22,17 +23,43 @@ from PySide6.QtCore import (
 
 LOCALE = QLocale(QLocale.Language.Persian, QLocale.Country.Iran)
 CALENDAR = QCalendar(QCalendar.System.Jalali)
-DEMO_PASSWORD = "12345678"
+ACCESS_SECTIONS = ("men", "women", "accounts")
+ACCESS_FILENAME = "access.ini"
+LEGACY_ACCESS_FILENAME = "demo-access.ini"
 
 
-class DemoAccess(QObject):
-    """Only the standalone example uses this adapter. Never send real credentials."""
+class LocalAccess(QObject):
+    """Store per-section password salts/hashes in the local data folder.
+
+    There is deliberately no default password: the first ``change`` call for a
+    section performs initial setup, while ``verify`` fails closed until a
+    password has been set for that section.
+    """
 
     finished = Signal(bool, str)
 
     def __init__(self, folder):
         super().__init__()
-        self.path = str(folder / "demo-access.ini")
+        folder = Path(folder)
+        self.path = str(folder / ACCESS_FILENAME)
+        self._migrate_legacy_store(folder)
+
+    def _migrate_legacy_store(self, folder):
+        current = Path(self.path)
+        legacy = Path(folder) / LEGACY_ACCESS_FILENAME
+        if current.exists() or not legacy.is_file():
+            return
+        try:
+            shutil.copyfile(legacy, current)
+        except OSError:
+            pass
+
+    def has_password(self, section):
+        store = QSettings(self.path, QSettings.Format.IniFormat)
+        return bool(store.value(section, ""))
+
+    def missing_password_sections(self):
+        return tuple(section for section in ACCESS_SECTIONS if not self.has_password(section))
 
     @Slot(str, str, str)
     def change(self, section, current, new):
@@ -52,9 +79,16 @@ class DemoAccess(QObject):
                 hashed = self._derive(current, bytes.fromhex(salt))
                 valid = hmac.compare_digest(hashed, encoded)
             else:
-                valid = current in (DEMO_PASSWORD, "۱۲۳۴۵۶۷۸")
+                # Initial setup only: setting a password for a section that has
+                # none yet. Verification (new is None) fails closed.
+                valid = new is not None
             if not valid:
-                self.finished.emit(False, "رمز فعلی درست نیست. برای رمز اولیه، راهنما را ببینید.")
+                message = (
+                    "رمز درست نیست."
+                    if saved
+                    else "برای این بخش هنوز رمز تعیین نشده است؛ ابتدا آن را در تنظیمات، امنیت تعیین کنید."
+                )
+                self.finished.emit(False, message)
                 return
             if new is not None:
                 salt = secrets.token_bytes(16)
@@ -63,13 +97,17 @@ class DemoAccess(QObject):
                 if store.status() != QSettings.Status.NoError:
                     raise OSError
         except (TypeError, ValueError, OSError):
-            self.finished.emit(False, "دسترسی به فایل رمزهای نمونه ممکن نبود.")
+            self.finished.emit(False, "دسترسی به فایل رمزهای محلی ممکن نبود.")
             return
         self.finished.emit(True, "")
 
     @staticmethod
     def _derive(secret, salt):
         return hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 600_000).hex()
+
+
+# Backward-compatible name for hosts/tests written against the preview adapter.
+DemoAccess = LocalAccess
 
 
 def now():
@@ -87,63 +125,6 @@ def time_text(timestamp):
 
 def fa(value):
     return LOCALE.toString(value)
-
-
-def _branch(names):
-    t, hour = now(), 3_600_000
-    day = 86_400_000
-    return {
-        "allowGuests": True,
-        "fee": 180_000,
-        "guestHours": 2,
-        "resetSeconds": 5,
-        "debtLimit": 2_000_000,
-        "autoBackup": True,
-        "lastBackup": None,
-        "lastReset": None,
-        "plans": [
-            {"id": 1, "name": "ماهانه", "days": 30, "sessions": 16, "price": 1_500_000, "active": True},
-            {"id": 2, "name": "سه ماهه", "days": 90, "sessions": 48, "price": 3_900_000, "active": True},
-            {"id": 3, "name": "شش ماهه", "days": 180, "sessions": 72, "price": 7_200_000, "active": True},
-        ],
-        "members": [
-            {
-                "id": i + 1,
-                "name": name,
-                "phone": f"0912000000{i + 1}",
-                "cardId": f"{1001 + i}",
-                "plan": i % 3 + 1,
-                "active": True,
-                "expires": t + (30 + (i % 3) * 30) * day,
-                "sessionsLeft": 16 - (i % 3),
-                "debt": 0,
-                "isGuest": False,
-            }
-            for i, name in enumerate(names)
-        ],
-        "visits": [
-            {"id": 1, "member": 1, "name": names[0], "enter": t - hour // 2, "exit": None},
-            {"id": 2, "member": 2, "name": names[1], "enter": t - 2 * hour, "exit": t - hour},
-            {"id": 3, "member": 3, "name": names[2], "enter": t - 24 * hour, "exit": t - 23 * hour},
-        ],
-        "entries": [
-            {"id": 1, "label": f"شهریه ماهانه {names[0]}", "amount": 1_500_000, "time": t - hour // 2},
-            {"id": 2, "label": "خرید لوازم باشگاه", "amount": -500_000, "time": t - 24 * hour},
-        ],
-        "payments": [],
-        "adjustments": [],
-    }
-
-
-def sample():
-    return {
-        "manager": "امیر رضایی",
-        "name": "باشگاه پادرا",
-        "phone": "02100000000",
-        "address": "تهران، سعادت‌آباد",
-        "men": _branch(["مهدی شریفی", "علی محمدی", "فرهاد حیدری", "سامان کریمی", "آرش نوری"]),
-        "women": _branch(["الهام احمدی", "سارا حقیقی", "نیکا حیدری", "مینا نوری", "مهسا یوسفی"]),
-    }
 
 
 def save_club(path, data):

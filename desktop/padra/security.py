@@ -120,6 +120,9 @@ class SecurityPanel(QFrame):
         self.setObjectName("security")
         theme(self)
         self.busy = False
+        self.initial_setup = False
+        self.password_lookup = None
+        self.field_labels = []
         self.section = ""
         self.root = box(self, horizontal=True)
         self.editor = frame("panel")
@@ -161,7 +164,9 @@ class SecurityPanel(QFrame):
         for i, title in enumerate(CAPTIONS):
             group = box()
             row = box(horizontal=True)
-            row.addWidget(Text(title, 15, 600))
+            title_label = Text(title, 15, 600)
+            self.field_labels.append(title_label)
+            row.addWidget(title_label)
             row.addStretch()
             if i == 1:
                 self.suggest = Button(
@@ -257,6 +262,22 @@ class SecurityPanel(QFrame):
         self.inputs[2].edit.setText(value)
         self.inputs[2].eye.setChecked(False)
 
+    def set_initial_setup(self, enabled):
+        """Allow setting a password for a section that has none yet.
+
+        In this mode the current-password field may stay empty; the host is
+        responsible for only enabling it when no password exists.
+        """
+        self.initial_setup = bool(enabled)
+        if not self.inputs:
+            return
+        caption = "رمز فعلی (برای تعیین اولیه خالی بماند)" if enabled else CAPTIONS[0]
+        self.field_labels[0].setText(caption)
+        self.field_labels[0].setAccessibleName(caption)
+        placeholder = "خالی بماند" if enabled else CAPTIONS[0] + " را وارد کنید"
+        self.inputs[0].edit.setPlaceholderText(placeholder)
+        self.inputs[0].edit.setAccessibleName(caption)
+
     @Slot(str)
     def select_section(self, section):
         if self.busy or self.section == section:
@@ -266,6 +287,8 @@ class SecurityPanel(QFrame):
         self.clear()
         self.section = section
         self.buttons[section].setChecked(True)
+        if callable(self.password_lookup):
+            self.set_initial_setup(not self.password_lookup(section))
 
     @Slot()
     def clear(self):
@@ -278,7 +301,12 @@ class SecurityPanel(QFrame):
         if self.busy:
             return
         current, new, confirm = values = [field.edit.text() for field in self.inputs]
-        messages = ["" if value else title + " را وارد کنید." for value, title in zip(values, CAPTIONS)]
+        messages = []
+        for index, (value, title) in enumerate(zip(values, CAPTIONS)):
+            if index == 0 and self.initial_setup and not value:
+                messages.append("")
+            else:
+                messages.append("" if value else title + " را وارد کنید.")
         if new and not all(checks(new)):
             messages[1] = "رمز جدید باید همه شرایط را داشته باشد."
         elif new and current == new:
@@ -302,6 +330,8 @@ class SecurityPanel(QFrame):
         self.save.caption.setText("ذخیره تغییرات")
         if success:
             self.clear()
+            if callable(self.password_lookup):
+                self.set_initial_setup(not self.password_lookup(self.section))
             self.passwordChanged.emit(self.section)
         else:
             self._show_errors([error or "رمز فعلی درست نیست.", "", ""])

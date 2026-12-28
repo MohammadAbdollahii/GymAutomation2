@@ -1,12 +1,22 @@
-"""Run the standalone Padra Gym design preview with: python main.py"""
+"""Run the standalone Padra Gym desktop app with: python main.py"""
 
 import base64
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
-from club_db import ClubStoreError, read_club_db, save_club_db
-from demo_data import CALENDAR, LOCALE, DemoAccess, read_club, sample
+from club_db import (
+    AUTO_BACKUP_PREFIX,
+    ClubStoreError,
+    auto_backup_due,
+    empty_club,
+    migrate_legacy_data_folder,
+    prune_auto_backups,
+    read_club_db,
+    save_club_db,
+    touch_backup_timestamps,
+)
+from demo_data import CALENDAR, LOCALE, LocalAccess, now as current_time_ms, read_club, save_club
 from demo_dialogs import AccessDialog, Editor, help_dialog
 from demo_pages import DemoPage, action
 from padra import SecurityPanel
@@ -219,40 +229,72 @@ class PadraWindow(QMainWindow):
             folder or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
         )
         self.folder.mkdir(parents=True, exist_ok=True)
+        migrate_legacy_data_folder(self.folder)
         self.database_file = self.folder / "club.db"
         self.data_file = self.folder / "club.json"
+        self.backups_dir = self.folder / "backups"
+        was_first_run = not self.database_file.exists() and not self.data_file.exists()
         try:
             if self.database_file.exists():
                 self.club = read_club_db(self.database_file)
             elif self.data_file.exists():
-                # One-time migration from the previous JSON-only preview.
+                # One-time migration from the previous JSON-only store.
                 self.club = read_club(self.data_file)
                 save_club_db(self.database_file, self.club)
             else:
-                self.club = sample()
+                self.club = empty_club()
                 save_club_db(self.database_file, self.club)
         except (OSError, ValueError, KeyError, TypeError, RecursionError, ClubStoreError):
-            self.club = sample()
             self.database_file = self.folder / "club-recovery.db"
             self.data_file = self.folder / "club-recovery.json"
             try:
-                save_club_db(self.database_file, self.club)
-            except (OSError, ClubStoreError):
-                pass
+                self.club = (
+                    read_club_db(self.database_file)
+                    if self.database_file.exists()
+                    else read_club(self.data_file)
+                    if self.data_file.exists()
+                    else empty_club()
+                )
+                if not self.database_file.exists():
+                    save_club_db(self.database_file, self.club)
+            except (OSError, ValueError, KeyError, TypeError, RecursionError, ClubStoreError):
+                self.club = empty_club()
+                try:
+                    save_club_db(self.database_file, self.club)
+                except (OSError, ClubStoreError):
+                    pass
             QTimer.singleShot(
-                0, lambda: self.notify("فایل اصلی قابل خواندن نبود. تغییرات در فایل جداگانه ذخیره می‌شود.")
+                0,
+                lambda: self.notify(
+                    "فایل اصلی باشگاه قابل خواندن نبود. برای جلوگیری از خرابی، تغییرات در فایل جداگانه ذخیره می‌شود؛ برای بازیابی آن را از پشتیبان برگردانید."
+                ),
             )
-        self.access = DemoAccess(self.folder)
+        self.access = LocalAccess(self.folder)
         self._finance_locked = True
         self._clock_day = date.today()
         self.department, self.page, self.tab = "men", "reception", "security"
+        club_info_complete = all(
+            isinstance(self.club.get(key), str) and self.club.get(key, "").strip()
+            for key in ("name", "phone", "address")
+        )
+        if was_first_run or not club_info_complete:
+            # First run (or incomplete club info): open club settings so the
+            # operator completes the club identity before daily work.
+            self.page, self.tab = "settings", "club"
+            QTimer.singleShot(0, self._offer_first_run_setup)
+        self._auto_backup_timer = QTimer(self)
+        self._auto_backup_timer.setInterval(90_000)
+        self._auto_backup_timer.timeout.connect(self._maybe_auto_backup)
+        self._auto_backup_timer.start()
         self.dynamic = None
         self._setup()
         self.show_page()
+        self._maybe_auto_backup()
         screen = self.screen().availableGeometry()
         self.resize(min(1440, screen.width() - 60), min(900, screen.height() - 100))
 
     def _setup(self):
+        self.security_password_lookup = getattr(self.access, "has_password", None)
         central = frame("workspace")
         self.setCentralWidget(central)
         outer = box(central, horizontal=True)
@@ -273,6 +315,9 @@ class PadraWindow(QMainWindow):
         self.top_gap = QWidget()
         self.layout_main.addWidget(self.top_gap)
         self.security = SecurityPanel()
+        self.security.password_lookup = self.security_password_lookup
+        if self.security.section:
+            self.security.set_initial_setup(not self.security_password_lookup(self.security.section))
         self.security.changeRequested.connect(self.access.change)
         self.access.finished.connect(self.security.finish_change)
         self.security.passwordChanged.connect(
@@ -565,11 +610,39 @@ class PadraWindow(QMainWindow):
         self.show_page()
         self.notify(message)
 
+    def _offer_first_run_setup(self):
+        self.notify(
+            "راه‌اندازی اولیه: اطلاعات باشگاه را در تنظیمات کامل کنید و برای هر بخش (مردان، بانوان و حساب) در زبانه امنیت رمز تعیین کنید."
+        )
+
+    def _maybe_auto_backup(self):
+        try:
+            if not hasattr(self, "_auto_backup_timer"):
+                return
+            now_ms = current_time_ms()
+            if not auto_backup_due(self.club, now_ms):
+                return
+            self.backups_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.fromtimestamp(now_ms / 1000).strftime("%Y%m%d-%H%M%S")
+            target = self.backups_dir / f"{AUTO_BACKUP_PREFIX}{stamp}.json"
+            save_club(target, self.club)
+            touch_backup_timestamps(self.club, now_ms)
+            save_club_db(self.database_file, self.club)
+            prune_auto_backups(self.backups_dir)
+        except (OSError, TypeError, ValueError, ClubStoreError):
+            pass
+
+    def closeEvent(self, event):
+        try:
+            self._maybe_auto_backup()
+        finally:
+            super().closeEvent(event)
+
 
 def main():
     app = QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ASSETS / "padra.ico")))
-    app.setApplicationName("PadraDesignPreview")
+    app.setApplicationName("PadraGym")
     app.setStyle("Fusion")
     app.setLayoutDirection(RTL)
     app.setFont(font())

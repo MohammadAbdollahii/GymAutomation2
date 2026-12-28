@@ -8,6 +8,7 @@ rows in SQLite, while JSON remains available for backups and restores.
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,18 @@ except ImportError:  # pragma: no cover - standalone desktop application
 
 ENTITY_GROUPS = ("plans", "members", "visits", "entries", "payments", "adjustments", "manualEntries")
 BRANCHES = ("men", "women")
+AUTO_BACKUP_PREFIX = "Padra-auto-backup-"
+AUTO_BACKUP_INTERVAL_MS = 86_400_000
+AUTO_BACKUP_KEEP = 14
+LEGACY_DATA_FOLDER_NAME = "PadraDesignPreview"
+_DATA_FILES = (
+    "club.db",
+    "club.json",
+    "club-recovery.db",
+    "club-recovery.json",
+    "access.ini",
+    "demo-access.ini",
+)
 
 
 class ClubStoreError(ValueError):
@@ -32,6 +45,114 @@ def _json(value: Any) -> str:
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError) as error:
         raise ClubStoreError("یک رکورد برای ذخیره در SQLite معتبر نیست.") from error
+
+
+def _empty_branch() -> dict[str, Any]:
+    return {
+        "allowGuests": True,
+        "fee": 0,
+        "guestHours": 2,
+        "resetSeconds": 5,
+        "debtLimit": 2_000_000,
+        "autoBackup": True,
+        "lastBackup": None,
+        "lastReset": None,
+        "plans": [
+            {"id": 1, "name": "ماهانه", "days": 30, "sessions": 30, "price": 0, "active": True}
+        ],
+        "members": [],
+        "visits": [],
+        "entries": [],
+        "payments": [],
+        "adjustments": [],
+        "manualEntries": [],
+    }
+
+
+def empty_club() -> dict[str, Any]:
+    """Return a valid blank club for first-run production setup (no sample records)."""
+    return {
+        "manager": "",
+        "name": "",
+        "phone": "",
+        "address": "",
+        "men": _empty_branch(),
+        "women": _empty_branch(),
+    }
+
+
+def auto_backup_due(data: dict[str, Any], now_ms: int, interval_ms: int = AUTO_BACKUP_INTERVAL_MS) -> bool:
+    """Whether an automatic whole-club JSON backup is due at ``now_ms``."""
+    active = []
+    for branch_id in BRANCHES:
+        branch = data.get(branch_id)
+        if isinstance(branch, dict) and branch.get("autoBackup", True):
+            active.append(branch)
+    if not active:
+        return False
+    for branch in active:
+        last_backup = branch.get("lastBackup")
+        if type(last_backup) is not int or now_ms - last_backup >= interval_ms:
+            return True
+    return False
+
+
+def touch_backup_timestamps(data: dict[str, Any], when_ms: int) -> None:
+    for branch_id in BRANCHES:
+        branch = data.get(branch_id)
+        if isinstance(branch, dict):
+            branch["lastBackup"] = when_ms
+
+
+def prune_auto_backups(folder: Path, keep: int = AUTO_BACKUP_KEEP) -> int:
+    """Delete older automatic backups, keeping the newest ``keep`` files."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return 0
+    stamped = []
+    for path in folder.glob(f"{AUTO_BACKUP_PREFIX}*.json"):
+        try:
+            stamped.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    stamped.sort(reverse=True)
+    removed = 0
+    for _mtime, path in stamped[max(0, keep) :]:
+        try:
+            path.unlink()
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def migrate_legacy_data_folder(folder: Path, legacy_folder: Path | None = None) -> bool:
+    """Copy pre-release ``PadraDesignPreview`` data into the production folder.
+
+    Existing files in the new folder are never overwritten. Returns True when
+    at least one legacy data file (or the backups folder) was copied.
+    """
+    new_folder = Path(folder)
+    legacy = Path(legacy_folder) if legacy_folder is not None else new_folder.parent / LEGACY_DATA_FOLDER_NAME
+    if legacy == new_folder or not legacy.is_dir():
+        return False
+    if (new_folder / "club.db").is_file() or (new_folder / "club.json").is_file():
+        return False
+
+    new_folder.mkdir(parents=True, exist_ok=True)
+    copied = False
+    for filename in _DATA_FILES:
+        source = legacy / filename
+        destination = new_folder / filename
+        if source.is_file() and not destination.exists():
+            shutil.copyfile(source, destination)
+            copied = True
+    legacy_backups = legacy / "backups"
+    new_backups = new_folder / "backups"
+    if legacy_backups.is_dir() and not new_backups.exists():
+        shutil.copytree(legacy_backups, new_backups)
+        copied = True
+    return copied
 
 
 def _create_schema(conn: sqlite3.Connection) -> None:

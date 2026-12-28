@@ -204,7 +204,45 @@ class DemoPage(QFrame):
             heading(
                 "Database",
                 "پشتیبان و داده‌ها",
-                "فایل پشتیبان شامل اطلاعات هر دو بخش است و رمزها را در بر نمی‌گیرد.",
+                "فایل پشتیبان شامل اطلاعات هر دو بخش است و رمزها را در بر نمی‌گیرد. "
+                "پشتیبان خودکار هر روز هنگام باز شدن برنامه در پوشه backups کنار دیتابیس ذخیره می‌شود.",
+            )
+        )
+        setting_rows = [
+            (
+                "پشتیبان خودکار (بخش مردان)",
+                bool(self.club["men"].get("autoBackup", True)),
+                lambda value: (
+                    self.club["men"].__setitem__("autoBackup", bool(value)),
+                    self.host.commit(),
+                ),
+            ),
+            (
+                "پشتیبان خودکار (بخش بانوان)",
+                bool(self.club["women"].get("autoBackup", True)),
+                lambda value: (
+                    self.club["women"].__setitem__("autoBackup", bool(value)),
+                    self.host.commit(),
+                ),
+            ),
+        ]
+        for label, initial, handler in setting_rows:
+            self.body.addWidget(divider())
+            row = box(horizontal=True)
+            row.addWidget(Text(label, 17, 700))
+            row.addStretch()
+            switch = QCheckBox("")
+            switch.setChecked(initial)
+            switch.toggled.connect(lambda _checked, h=handler: h(switch.isChecked()))
+            row.addWidget(switch)
+            self.body.addLayout(row)
+        self.body.addWidget(
+            Text(
+                "نکته: اگر برای هر دو بخش پشتیبان خودکار خاموش باشد، بکاپ خودکار انجام نمی‌شود.",
+                13,
+                400,
+                MUTED,
+                wrap=True,
             )
         )
         for label, title, handler, glyph in (

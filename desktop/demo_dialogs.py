@@ -1,8 +1,8 @@
-"""The demo's dialogs are separate from the embeddable security panel."""
+"""Desktop dialogs, separate from the embeddable security panel."""
 
-from demo_data import DEMO_PASSWORD, DemoAccess
+from demo_data import LocalAccess
 from padra.security import SECTIONS
-from padra.ui import ERROR, GOLD, MUTED, Button, SecretField, Text, box, divider, theme
+from padra.ui import ERROR, MUTED, Button, SecretField, Text, box, divider, theme
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QGridLayout, QLineEdit, QToolButton, QWidget
@@ -295,13 +295,22 @@ class AccessDialog(Dialog):
     def __init__(self, parent, section, folder):
         super().__init__(parent, "ورود به " + SECTIONS[section])
         self.section = section
-        self.access = DemoAccess(folder)
+        self.access = LocalAccess(folder)
         self.access.finished.connect(self.complete)
         self.field = SecretField("رمز عبور")
         self.field.edit.returnPressed.connect(self.check)
         self.body.addWidget(self.field)
         self.body.addWidget(self.error)
-        self.body.addWidget(Text("رمز اولیه در پیش‌نمایش: " + DEMO_PASSWORD, 14, 450, MUTED))
+        if not self.access.has_password(section):
+            self.body.addWidget(
+                Text(
+                    "برای این بخش هنوز رمز تعیین نشده است؛ ابتدا از تنظیمات ← امنیت رمز را تعیین کنید.",
+                    14,
+                    450,
+                    MUTED,
+                    wrap=True,
+                )
+            )
         self.enter = action_row(self.body, self.check, self.reject, "ورود", "LockKeyhole")
         self.field.edit.setFocus()
 
@@ -331,10 +340,9 @@ def help_dialog(parent):
             wrap=True,
         )
     )
-    dialog.body.addWidget(Text("رمز اولیه هر سه بخش: " + DEMO_PASSWORD, 16, 650, GOLD))
     dialog.body.addWidget(
         Text(
-            "این برنامه نمونه طراحی است. داده‌ها فقط روی همین رایانه ذخیره می‌شوند. از رمز یا اطلاعات واقعی استفاده نکنید.",
+            "رمز هر بخش فقط روی همین رایانه و به‌صورت هش نگهداری می‌شود و داخل فایل پشتیبان قرار نمی‌گیرد. اگر برای بخشی هنوز رمز تعیین نشده باشد، ورود به آن بخش ممکن نیست تا رمز آن از زبانه امنیت تعیین شود.",
             14,
             400,
             MUTED,
