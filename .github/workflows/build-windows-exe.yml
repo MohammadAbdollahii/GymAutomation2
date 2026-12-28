@@ -44,7 +44,12 @@ jobs:
         run: python -m unittest -v test_migration
 
       - name: Validate club database
-        run: python -m unittest -v test_club_db
+        shell: bash
+        run: |
+          python -m unittest -v test_club_db > club-db-test.log 2>&1; code=$?
+          grep -E "^FAIL:|^ERROR:|AssertionError|Error:|error:" club-db-test.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+          cat club-db-test.log
+          exit $code
 
       - name: Validate club logic
         run: python -m unittest -v test_club_logic
