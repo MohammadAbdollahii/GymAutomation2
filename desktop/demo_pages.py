@@ -525,17 +525,28 @@ class DemoPage(QFrame):
             editor.fields["plan"].setEnabled(False)
             editor.fields["plan"].setToolTip("برای تغییر پلن از تمدید عضویت و پرداخت استفاده کنید.")
         if member:
-            plan_info_text = (
-                f"روز باقی‌مانده: {fa(max(0, initial_days))} روز\n"
-                f"جلسه باقی‌مانده: {fa(int(current.get('sessionsLeft', 0) or 0))} جلسه"
+            # In the edit form the operator can still adjust the remaining
+            # days/sessions; adjustments are logged by adjust_member.
+            editor.line("days", "روز باقی‌مانده", str(initial_days), 4, numeric=True, signed=True)
+            editor.line(
+                "sessionsLeft",
+                "جلسه باقی‌مانده",
+                str(current.get("sessionsLeft", first_plan.get("sessions", 0))),
+                4,
+                numeric=True,
             )
         else:
-            plan_info_text = (
+            # In the registration form days/sessions come from the plan and
+            # are shown as information only, not editable fields.
+            plan_info = Text(
                 f"روز اعتبار پلن: {fa(int(first_plan.get('days', 0)))} روز\n"
-                f"جلسات پلن: {fa(int(first_plan.get('sessions', 0)))} جلسه"
+                f"جلسات پلن: {fa(int(first_plan.get('sessions', 0)))} جلسه",
+                13,
+                500,
+                MUTED,
+                wrap=True,
             )
-        plan_info = Text(plan_info_text, 13, 500, MUTED, wrap=True)
-        editor.body.addWidget(plan_info)
+            editor.body.addWidget(plan_info)
         if member:
             editor.line(
                 "debt", "بدهی (تومان)", str(current.get("debt", 0)), 12, numeric=True, step=MONEY_STEP
@@ -682,17 +693,20 @@ class DemoPage(QFrame):
                 for other in self.data["members"]
             ):
                 return "این کد برای عضو دیگری ثبت شده است."
-            money_fields = ("debt",) if member else ("paid", "discount")
+            money_fields = ("sessionsLeft", "debt") if member else ("paid", "discount")
             for key in money_fields:
                 number = digits(changes[key])
                 if not number.isdecimal():
-                    return "مبلغ باید عدد صحیح و غیر منفی باشد."
+                    return "جلسه و مبلغ باید اعداد صحیح و غیر منفی باشند."
                 changes[key] = int(number)
             if member:
-                # Remaining days/sessions are display-only information here;
-                # they change only through entry/exit and renewal.
-                changes["days"] = initial_days
-                changes["sessionsLeft"] = int(current.get("sessionsLeft", 0) or 0)
+                day_value = digits(changes["days"])
+                unsigned_day = day_value[1:] if day_value.startswith("-") else day_value
+                if not unsigned_day.isdecimal():
+                    return "روز باقی‌مانده باید عدد صحیح باشد."
+                changes["days"] = int(day_value)
+                if changes["days"] < 0 and changes["days"] != initial_days:
+                    return "روز باقی‌مانده نمی‌تواند منفی باشد."
             if not member:
                 plan = next(
                     (row for row in self.data["plans"] if row["id"] == changes["plan"]),
