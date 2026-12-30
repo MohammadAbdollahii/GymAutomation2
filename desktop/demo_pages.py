@@ -70,6 +70,12 @@ STATUS_COLORS = {
     "inactive": "#F87171",
     "nosessions": "#FB923C",
 }
+ENTRY_COLOR = "#4ADE80"
+EXIT_COLOR = "#F87171"
+
+
+class RowSeparator:
+    """Marker row rendered as a thin line between present and absent groups."""
 
 
 class ColoredStatus(str):
@@ -357,10 +363,21 @@ class DemoPage(QFrame):
             QTableWidget::item { border-bottom: 1px solid #34343D; }
         """)
         for i, row in enumerate(rows):
+            if isinstance(row, RowSeparator):
+                grid.setSpan(i, 0, 1, len(columns))
+                grid.setRowHeight(i, 14)
+                wrap = QWidget()
+                wrap_layout = box(wrap, margins=(14, 6, 14, 6))
+                line = divider()
+                line.setStyleSheet("background: #6E5A2E;")
+                wrap_layout.addWidget(line)
+                grid.setCellWidget(i, 0, wrap)
+                continue
             for j, value in enumerate(row):
                 if isinstance(value, tuple):
-                    text, handler = value
-                    button = Button(text, style="icon", color=GOLD, height=49, size=14)
+                    text, handler = value[0], value[1]
+                    color = value[2] if len(value) > 2 else GOLD
+                    button = Button(text, style="icon", color=color, height=49, size=14)
                     button.clicked.connect(lambda _=False, fn=handler: fn())
                     grid.setCellWidget(i, j, button)
                 else:
@@ -412,6 +429,8 @@ class DemoPage(QFrame):
         plans = {p["id"]: p["name"] for p in self.data["plans"]}
         timestamp = now()
         rows = []
+        present_member_rows = []
+        absent_member_rows = []
         if reception:
             for guest in (v for v in visits if v["member"] is None):
                 rows.append(
@@ -421,7 +440,7 @@ class DemoPage(QFrame):
                         "",
                         "تک‌جلسه",
                         "حاضر",
-                        ("ثبت خروج", lambda g=guest: self.exit(g)),
+                        ("ثبت خروج", lambda g=guest: self.exit(g), EXIT_COLOR),
                     ]
                 )
         for m in self.data["members"]:
@@ -436,13 +455,13 @@ class DemoPage(QFrame):
                 visit = next((v for v in visits if v["member"] == m["id"]), None)
                 status = "حاضر از " + time_text(visit["enter"]) if visit else "خارج از باشگاه"
                 if visit:
-                    edit = ("ثبت خروج", lambda v=visit: self.exit(v))
+                    edit = ("ثبت خروج", lambda v=visit: self.exit(v), EXIT_COLOR)
                 elif not normalized.get("active", True):
                     edit = "غیرفعال"
                 elif normalized.get("sessionsLeft", 0) <= 0:
                     edit = "بدون جلسه"
                 else:
-                    edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]))
+                    edit = ("ثبت ورود", lambda item=m: self.check_in(item["name"], item["id"]), ENTRY_COLOR)
             else:
                 status = colored_status(status_key)
             row = [m["name"], m["phone"], str(m.get("cardId", "") or "—"), plans.get(m["plan"], "—")]
@@ -452,7 +471,18 @@ class DemoPage(QFrame):
                     fa(max(0, days_left(normalized, timestamp))),
                 ])
             row.extend([status, edit])
-            rows.append(row)
+            if reception:
+                (present_member_rows if visit else absent_member_rows).append(row)
+            else:
+                rows.append(row)
+        if reception:
+            # Present members first so their exit can be registered quickly;
+            # a thin separator marks the start of the absent group.
+            present_count = len(rows) + len(present_member_rows)
+            rows.extend(present_member_rows)
+            if absent_member_rows and present_count:
+                rows.append(RowSeparator())
+            rows.extend(absent_member_rows)
         columns = ["نام و نام خانوادگی", "شماره همراه", "کد عضویت / کارت", "پلن عضویت"]
         if not reception:
             columns.extend(["جلسه باقی‌مانده", "روز باقی‌مانده"])
@@ -462,6 +492,9 @@ class DemoPage(QFrame):
         def filter_rows(value):
             term = digits(value.strip()).lower()
             for index, row in enumerate(rows):
+                if isinstance(row, RowSeparator):
+                    grid.setRowHidden(index, bool(term))
+                    continue
                 haystack = digits(" ".join(str(row[i]) for i in range(3))).lower()
                 grid.setRowHidden(index, term not in haystack)
 
@@ -476,7 +509,7 @@ class DemoPage(QFrame):
         photo = m.get("photo", "")
         editor = Editor(self, "ویرایش عضو" if member else "عضو جدید", columns=2)
         editor.line("name", "نام و نام خانوادگی", m.get("name", ""))
-        editor.line("phone", "شماره همراه", m.get("phone", ""), 11)
+        editor.line("phone", "شماره همراه (اختیاری)", m.get("phone", ""), 11, optional=True)
         editor.line("cardId", "کد عضویت / شماره کارت", m.get("cardId", ""), 100)
         editor.options(
             "plan",
@@ -491,14 +524,18 @@ class DemoPage(QFrame):
         if member:
             editor.fields["plan"].setEnabled(False)
             editor.fields["plan"].setToolTip("برای تغییر پلن از تمدید عضویت و پرداخت استفاده کنید.")
-        editor.line("days", "روز باقی‌مانده", str(initial_days), 4, numeric=True, signed=True)
-        editor.line(
-            "sessionsLeft",
-            "جلسه باقی‌مانده",
-            str(current.get("sessionsLeft", first_plan.get("sessions", 0)) if member else first_plan.get("sessions", 0)),
-            4,
-            numeric=True,
-        )
+        if member:
+            plan_info_text = (
+                f"روز باقی‌مانده: {fa(max(0, initial_days))} روز\n"
+                f"جلسه باقی‌مانده: {fa(int(current.get('sessionsLeft', 0) or 0))} جلسه"
+            )
+        else:
+            plan_info_text = (
+                f"روز اعتبار پلن: {fa(int(first_plan.get('days', 0)))} روز\n"
+                f"جلسات پلن: {fa(int(first_plan.get('sessions', 0)))} جلسه"
+            )
+        plan_info = Text(plan_info_text, 13, 500, MUTED, wrap=True)
+        editor.body.addWidget(plan_info)
         if member:
             editor.line(
                 "debt", "بدهی (تومان)", str(current.get("debt", 0)), 12, numeric=True, step=MONEY_STEP
@@ -520,8 +557,6 @@ class DemoPage(QFrame):
             editor.options(
                 "unit", "واحد تخفیف", [("amount", "تومان"), ("percent", "درصد")], "amount"
             )
-            editor.fields["days"].setReadOnly(True)
-            editor.fields["sessionsLeft"].setReadOnly(True)
             payment_summary = Text("", 13, 500, MUTED, wrap=True)
             editor.body.addWidget(payment_summary)
             editor.body.addWidget(Text(
@@ -570,8 +605,10 @@ class DemoPage(QFrame):
                 plan = selected_plan()
                 editor.fields["discount"].setText("0")
                 if plan is not None:
-                    editor.fields["days"].setText(str(int(plan.get("days", 0))))
-                    editor.fields["sessionsLeft"].setText(str(int(plan.get("sessions", 0))))
+                    plan_info.setText(
+                        f"روز اعتبار پلن: {fa(int(plan.get('days', 0)))} روز\n"
+                        f"جلسات پلن: {fa(int(plan.get('sessions', 0)))} جلسه"
+                    )
                     editor.fields["paid"].setText(str(int(plan.get("price", 0))))
                 update_payment_summary()
 
@@ -627,10 +664,14 @@ class DemoPage(QFrame):
             if member and changes["plan"] != member.get("plan"):
                 return "برای تغییر پلن از تمدید عضویت و پرداخت استفاده کنید."
             value = changes["phone"] = digits(changes["phone"])
-            if not value.isdecimal() or len(value) != 11 or not value.startswith("09"):
-                return "شماره همراه باید ۱۱ رقم و با ۰۹ شروع شود."
-            if any(other["phone"] == value and other is not member for other in self.data["members"]):
-                return "این شماره قبلا ثبت شده است."
+            if value:
+                if not value.isdecimal() or len(value) != 11 or not value.startswith("09"):
+                    return "شماره همراه باید ۱۱ رقم و با ۰۹ شروع شود."
+                if any(
+                    other.get("phone", "") == value and other is not member
+                    for other in self.data["members"]
+                ):
+                    return "این شماره قبلا ثبت شده است."
             code = normalize_card_id(changes["cardId"])
             changes["cardId"] = code
             if not code:
@@ -641,19 +682,17 @@ class DemoPage(QFrame):
                 for other in self.data["members"]
             ):
                 return "این کد برای عضو دیگری ثبت شده است."
-            money_fields = ("sessionsLeft", "debt") if member else ("sessionsLeft", "paid", "discount")
+            money_fields = ("debt",) if member else ("paid", "discount")
             for key in money_fields:
                 number = digits(changes[key])
                 if not number.isdecimal():
-                    return "جلسه و مبلغ باید اعداد صحیح و غیر منفی باشند."
+                    return "مبلغ باید عدد صحیح و غیر منفی باشد."
                 changes[key] = int(number)
-            day_value = digits(changes["days"])
-            unsigned_day = day_value[1:] if day_value.startswith("-") else day_value
-            if not unsigned_day.isdecimal():
-                return "روز باقی‌مانده باید عدد صحیح باشد."
-            changes["days"] = int(day_value)
-            if changes["days"] < 0 and changes["days"] != initial_days:
-                return "روز باقی‌مانده نمی‌تواند منفی باشد."
+            if member:
+                # Remaining days/sessions are display-only information here;
+                # they change only through entry/exit and renewal.
+                changes["days"] = initial_days
+                changes["sessionsLeft"] = int(current.get("sessionsLeft", 0) or 0)
             if not member:
                 plan = next(
                     (row for row in self.data["plans"] if row["id"] == changes["plan"]),

@@ -28,6 +28,15 @@ def make_branch():
 
 
 class ClubLogicTests(unittest.TestCase):
+    def test_new_member_without_phone_can_register(self):
+        branch = make_branch()
+        created = {
+            "id": 2, "name": "بدون تلفن", "phone": "", "cardId": "1003", "plan": 1,
+            "active": True, "expires": NOW + 30 * logic.DAY_MS, "sessionsLeft": 16, "isGuest": False,
+        }
+        _updated, member, _payment = logic.create_member(branch, created, 1000, NOW)
+        self.assertEqual(member["phone"], "")
+
     def test_new_member_payment_calculates_debt_and_records_payment(self):
         branch = make_branch()
         created = {

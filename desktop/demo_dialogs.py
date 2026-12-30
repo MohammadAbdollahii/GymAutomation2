@@ -200,6 +200,7 @@ class Editor(Dialog):
     def __init__(self, parent, title, columns=1):
         super().__init__(parent, title)
         self.fields = {}
+        self.optional_fields = set()
         self.columns = max(1, int(columns))
         self.grid = None
         self.grid_row = 0
@@ -227,7 +228,9 @@ class Editor(Dialog):
             self.grid_column = 0
             self.grid_row += 1
 
-    def line(self, key, label, initial="", limit=70, *, numeric=False, signed=False, step=1):
+    def line(self, key, label, initial="", limit=70, *, numeric=False, signed=False, step=1, optional=False):
+        if optional:
+            self.optional_fields.add(key)
         if self.grid is None:
             self.fields[key] = input_line(
                 self.body, label, initial, limit, numeric=numeric, signed=signed, step=step
@@ -271,7 +274,7 @@ class Editor(Dialog):
             for key, field in self.fields.items():
                 if isinstance(field, QLineEdit):
                     result[key] = field.text().strip()
-                    if not result[key]:
+                    if not result[key] and key not in self.optional_fields:
                         self.fail("همه فیلدها را کامل کنید.")
                         field.setFocus()
                         return

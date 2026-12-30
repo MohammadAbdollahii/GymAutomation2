@@ -54,6 +54,8 @@ class JalaliCalendarDialog(QDialog):
         header = box(horizontal=True, gap=8)
         self.previous = QPushButton("‹")
         self.next = QPushButton("›")
+        self.previous.setObjectName("calendarNav")
+        self.next.setObjectName("calendarNav")
         self.previous.setFixedSize(36, 36)
         self.next.setFixedSize(36, 36)
         self.previous.setAccessibleName("ماه قبل")
@@ -71,6 +73,7 @@ class JalaliCalendarDialog(QDialog):
         weekday_layout.setContentsMargins(0, 0, 0, 0)
         for column, label in enumerate(_SHORT_WEEKDAYS):
             item = QLabel(label)
+            item.setObjectName("calendarWeekday")
             item.setAlignment(Qt.AlignmentFlag.AlignCenter)
             item.setMinimumWidth(40)
             weekday_layout.addWidget(item, 0, column)
@@ -107,6 +110,7 @@ class JalaliCalendarDialog(QDialog):
         for day in range(1, month_length(jy, jm) + 1):
             current = jalali_to_gregorian(jy, jm, day)
             button = QPushButton(to_persian_digits(str(day)))
+            button.setObjectName("calendarDay")
             button.setFixedSize(40, 34)
             button.setCheckable(True)
             button.setChecked(current == self.selected)
