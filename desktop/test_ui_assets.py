@@ -107,6 +107,41 @@ class UiAssetTests(unittest.TestCase):
         self.assertNotIn("رمز اولیه در پیش‌نمایش", dialogs)
         self.assertNotIn("نمونه طراحی است", dialogs)
 
+    def test_member_form_reception_and_calendar_delivery_requirements(self):
+        pages = (ROOT / "demo_pages.py").read_text(encoding="utf-8")
+        dialogs = (ROOT / "demo_dialogs.py").read_text(encoding="utf-8")
+        calendar = (ROOT / "jalali_date.py").read_text(encoding="utf-8")
+        stylesheet = (ROOT / "padra" / "theme.qss").read_text(encoding="utf-8")
+
+        # Phone is optional in the member form (Editor skips empty check).
+        self.assertIn("optional_fields", dialogs)
+        self.assertIn("شماره همراه (اختیاری)", pages)
+        self.assertIn("optional=True", pages)
+
+        # Remaining days/sessions are information text, not editable fields.
+        self.assertNotIn('editor.line("days", "روز باقی‌مانده"', pages)
+        self.assertNotIn('"sessionsLeft",\n            "جلسه باقی‌مانده",', pages)
+        self.assertNotIn('editor.fields["days"]', pages)
+        self.assertNotIn('editor.fields["sessionsLeft"]', pages)
+        self.assertIn("روز اعتبار پلن:", pages)
+        self.assertIn("جلسه باقی‌مانده:", pages)
+
+        # Reception lists present members first, separated by a subtle line,
+        # with green entry and red exit actions.
+        self.assertIn("present_member_rows", pages)
+        self.assertIn("absent_member_rows", pages)
+        self.assertIn("class RowSeparator", pages)
+        self.assertIn('ENTRY_COLOR = "#4ADE80"', pages)
+        self.assertIn('EXIT_COLOR = "#F87171"', pages)
+        self.assertIn("ENTRY_COLOR)", pages)
+        self.assertIn("EXIT_COLOR)", pages)
+
+        # Calendar day numbers have an explicit gold color in the stylesheet
+        # instead of inheriting the (possibly black) system palette.
+        self.assertIn('setObjectName("calendarDay")', calendar)
+        self.assertIn("QPushButton#calendarDay", stylesheet)
+        self.assertIn("color: #F3C94F;", stylesheet)
+
     def test_static_widget_icons_are_available(self):
         icons = json.loads((ROOT / "padra" / "assets" / "icons.json").read_text(encoding="utf-8"))
         missing = []
