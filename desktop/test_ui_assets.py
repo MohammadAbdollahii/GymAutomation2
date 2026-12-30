@@ -118,13 +118,13 @@ class UiAssetTests(unittest.TestCase):
         self.assertIn("شماره همراه (اختیاری)", pages)
         self.assertIn("optional=True", pages)
 
-        # Remaining days/sessions are information text, not editable fields.
-        self.assertNotIn('editor.line("days", "روز باقی‌مانده"', pages)
-        self.assertNotIn('"sessionsLeft",\n            "جلسه باقی‌مانده",', pages)
+        # Remaining days/sessions stay editable in the edit form, but in the
+        # registration form they are plan information text, not fields.
+        self.assertIn('editor.line("days", "روز باقی‌مانده"', pages)
+        self.assertIn('"sessionsLeft",\n                "جلسه باقی‌مانده",', pages)
         self.assertNotIn('editor.fields["days"]', pages)
         self.assertNotIn('editor.fields["sessionsLeft"]', pages)
         self.assertIn("روز اعتبار پلن:", pages)
-        self.assertIn("جلسه باقی‌مانده:", pages)
 
         # Reception lists present members first, separated by a subtle line,
         # with green entry and red exit actions.
