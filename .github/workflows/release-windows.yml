@@ -1,0 +1,64 @@
+name: Publish GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag, e.g. v1.0.0"
+        required: true
+        default: "v1.0.0"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      RELEASE_TAG: ${{ inputs.version || github.ref_name }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Validate bundled assets
+        run: python -m unittest -v test_ui_assets test_installer test_migration test_club_db test_security test_club_logic test_jalali
+
+      - name: Build executable
+        run: python build_exe.py
+
+      - name: Build installer
+        shell: bash
+        run: python build_installer.py --skip-exe-build --version "${RELEASE_TAG#v}"
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "Padra Gym $RELEASE_TAG" --target "$GITHUB_SHA" --notes "Padra Gym desktop app ($RELEASE_TAG).
+
+          - Install with **PadraGymSetup-*.exe** (recommended), or run **PadraGym.exe** directly without installing.
+          - First run: complete the club information in Settings and set a strong password for each section (men, women, accounts). There is no default password and no sample data.
+          - Data is stored locally in %APPDATA%\\PadraGym and is not deleted by uninstalling."
+          gh release upload "$RELEASE_TAG" dist/PadraGym.exe dist/installer/PadraGymSetup-*.exe --clobber
+          gh release view "$RELEASE_TAG" --json url --jq .url
